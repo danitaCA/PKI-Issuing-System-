@@ -69,9 +69,19 @@ app:
     slot-list-index: ${SOFTHSM2_SLOT_INDEX:1}
     pin: ${SOFTHSM2_PIN:123456}
     provider-name: ${HSM_PROVIDER_NAME:SoftHSM-IssuingCA}
+  publication:
+    origin: ${PKI_PUBLICATION_ORIGIN:}
+  crl:
+    enabled: ${CRL_ENABLED:true}
+    poll-ms: ${CRL_POLL_MS:15000}
+    lifetime-seconds: ${CRL_LIFETIME_SECONDS:0}
+    refresh-seconds: ${CRL_REFRESH_SECONDS:600}
+    backdate-seconds: ${CRL_BACKDATE_SECONDS:0}
+    max-backoff-seconds: ${CRL_MAX_BACKOFF_SECONDS:60}
   ca:
+    trusted-root-sha256: ${PKI_TRUSTED_ROOT_SHA256:}
     auto-bootstrap:
-      enabled: ${CA_AUTO_BOOTSTRAP_ENABLED:true}
+      enabled: ${CA_AUTO_BOOTSTRAP_ENABLED:false}
 
 # SpringDoc OpenAPI Documentation
 springdoc:

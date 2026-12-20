@@ -3,7 +3,7 @@ package com.pki.ca.crypto;
 import com.pki.ca.exception.HsmOperationException;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
-import org.junit.jupiter.api.Assumptions;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,7 +49,7 @@ class SoftHsmPkcs11IntegrationTest {
         }
 
         // Only run if SoftHSM is installed on test host
-        Assumptions.assumeTrue(softhsmLib != null, "SoftHSM2 library not found on host. Skipping live PKCS#11 test.");
+        assertThat(softhsmLib).as("Required SoftHSM library").isNotNull();
     }
 
     @Test
@@ -110,6 +110,7 @@ class SoftHsmPkcs11IntegrationTest {
             verifier.initVerify(publicKey);
             verifier.update(payload);
             assertThat(verifier.verify(signatureBytes)).isTrue();
+            com.pki.ca.service.StatusServiceTest.verifyToken(adapter,testAlias,keyPair);
         } catch (Exception ex) {
             throw new RuntimeException("Live token signature test failed", ex);
         } finally {

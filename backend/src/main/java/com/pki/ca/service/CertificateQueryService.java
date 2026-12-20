@@ -53,9 +53,22 @@ public class CertificateQueryService {
             LocalDateTime notAfterBefore,
             Pageable pageable) {
 
+        return filter(status,commonName,serialNumber,notAfterBefore,pageable,null,null,null,null,null);
+    }
+
+    @Transactional(readOnly=true)
+    public Page<CertificateSummaryResponse> filter(String status,String commonName,String serialNumber,
+            LocalDateTime notAfterBefore,Pageable pageable,String profile,String owner,String issuer,
+            LocalDateTime notBeforeAfter,Long requesterId) {
         Specification<Certificate> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
+            var request = root.get("enrollmentRequest");
+            if (requesterId != null) predicates.add(cb.equal(request.get("requester").get("id"),requesterId));
+            if (profile != null && !profile.isBlank()) predicates.add(cb.equal(request.get("profile").get("profileCode"),profile));
+            if (owner != null && !owner.isBlank()) predicates.add(cb.equal(request.get("requester").get("username"),owner));
+            if (issuer != null && !issuer.isBlank()) predicates.add(cb.equal(root.get("issuerDn"),issuer));
+            if (notBeforeAfter != null) predicates.add(cb.greaterThanOrEqualTo(root.get("notBefore"),notBeforeAfter));
             if (status != null && !status.isBlank()) {
                 try {
                     CertificateStatus certStatus = CertificateStatus.valueOf(status.toUpperCase().trim());
@@ -66,7 +79,7 @@ public class CertificateQueryService {
             }
 
             if (commonName != null && !commonName.isBlank()) {
-                predicates.add(cb.like(cb.lower(root.get("subjectDn")), "%cn=" + commonName.toLowerCase().trim() + "%"));
+                predicates.add(cb.like(cb.lower(root.get("subjectDn")), "%" + commonName.toLowerCase().trim() + "%"));
             }
 
             if (serialNumber != null && !serialNumber.isBlank()) {
@@ -183,7 +196,7 @@ public class CertificateQueryService {
     }
 
     private CertificateSummaryResponse mapToSummary(Certificate cert) {
-        return new CertificateSummaryResponse(
+        var summary = new CertificateSummaryResponse(
                 cert.getId(),
                 cert.getEnrollmentRequest().getId(),
                 cert.getSerialNumber(),
@@ -195,10 +208,19 @@ public class CertificateQueryService {
                 cert.getFingerprintSha256(),
                 cert.getCreatedAt()
         );
+        summary.profileCode = cert.getEnrollmentRequest().getProfile().getProfileCode();
+        return summary;
     }
 
     private CertificateResponse mapToResponse(Certificate cert) {
         CertificateResponse response = new CertificateResponse();
+        response.profileCode = cert.getEnrollmentRequest().getProfile().getProfileCode();
+        response.keyAlgorithm = cert.getEnrollmentRequest().getPublicKeyAlgorithm();
+        response.keyLength = cert.getEnrollmentRequest().getKeyLength();
+        response.renewedFromSerial = cert.getRenewedFromSerial();
+        response.renewedToSerial = cert.getRenewedToSerial();
+        response.revocationReason = cert.getRevocationReason();
+        response.revokedAt = cert.getRevokedAt();
         response.setCertificateId(cert.getId());
         response.setRequestId(cert.getEnrollmentRequest().getId());
         response.setSerialNumber(cert.getSerialNumber());

@@ -201,7 +201,7 @@ public class EnrollmentService {
                 EnrollmentRequest updated = enrollmentRequestRepository.save(request);
 
                 log.info("AUDIT [RA_REQUEST_APPROVED]: Request ID {}, Reviewer '{}' (id: {}), Stage: INITIAL_REVIEW, Result: PENDING_SECOND_APPROVAL, Comment: '{}', Client IP: {}",
-                        updated.getId(), reviewer.getUsername(), reviewerId, comment, clientIp);
+                        updated.getId(), reviewer.getUsername(), reviewerId, "[redacted]", clientIp);
                 return mapToResponse(updated);
             } else {
                 // Standard Single-Approval Profile
@@ -219,7 +219,7 @@ public class EnrollmentService {
                 EnrollmentRequest updated = enrollmentRequestRepository.save(request);
 
                 log.info("AUDIT [RA_REQUEST_APPROVED]: Request ID {}, Reviewer '{}' (id: {}), Stage: INITIAL_REVIEW, Result: APPROVED, Comment: '{}', Client IP: {}",
-                        updated.getId(), reviewer.getUsername(), reviewerId, comment, clientIp);
+                        updated.getId(), reviewer.getUsername(), reviewerId, "[redacted]", clientIp);
                 return mapToResponse(updated);
             }
         } else if (request.getStatus() == RequestStatus.PENDING_SECOND_APPROVAL) {
@@ -254,7 +254,7 @@ public class EnrollmentService {
             EnrollmentRequest updated = enrollmentRequestRepository.save(request);
 
             log.info("AUDIT [RA_REQUEST_APPROVED]: Request ID {}, Reviewer '{}' (id: {}), Stage: SECOND_APPROVAL, Result: APPROVED, Comment: '{}', Client IP: {}",
-                    updated.getId(), reviewer.getUsername(), reviewerId, comment, clientIp);
+                    updated.getId(), reviewer.getUsername(), reviewerId, "[redacted]", clientIp);
             return mapToResponse(updated);
         } else {
             throw new BadRequestException("Request cannot be approved in current state: " + request.getStatus(), "PKI-40031");
@@ -296,7 +296,7 @@ public class EnrollmentService {
         EnrollmentRequest updated = enrollmentRequestRepository.save(request);
 
         log.info("AUDIT [RA_REQUEST_REJECTED]: Request ID {}, Reviewer '{}' (id: {}), Reason: '{}', Comment: '{}', Client IP: {}",
-                updated.getId(), reviewer.getUsername(), reviewerId, dto.getRejectionReason(), dto.getComment(), clientIp);
+                updated.getId(), reviewer.getUsername(), reviewerId, dto.getRejectionReason(), "[redacted]", clientIp);
 
         return mapToResponse(updated);
     }

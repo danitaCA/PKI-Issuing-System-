@@ -46,6 +46,8 @@ import java.util.*;
  */
 @Service
 public class CertificateBuilderService {
+    @org.springframework.beans.factory.annotation.Value("${app.publication.origin:}")
+    private String origin = "";
 
     private static final Logger log = LoggerFactory.getLogger(CertificateBuilderService.class);
 
@@ -87,7 +89,7 @@ public class CertificateBuilderService {
             Date notAfter = Date.from(now.plus(Duration.ofDays(validityDays)));
 
             // Ensure certificate does not outlive issuing CA
-            Date caNotAfter = java.sql.Timestamp.valueOf(ca.getNotAfter());
+            Date caNotAfter = Date.from(ca.getNotAfter().toInstant(java.time.ZoneOffset.UTC));
             if (notAfter.after(caNotAfter)) {
                 log.warn("Requested validity extends past CA expiration. Capping notAfter to CA expiry ({})", caNotAfter);
                 notAfter = caNotAfter;
@@ -95,6 +97,12 @@ public class CertificateBuilderService {
 
             // 4. Initialize Bouncy Castle X.509 v3 Builder
             X500Name issuerX500 = new X500Name(ca.getSubjectDn());
+            if (ca.getCertificatePem() != null && !ca.getCertificatePem().isBlank()) {
+                var issuerCertificate = LeafIdentity.parse(ca.getCertificatePem());
+                if (!issuerCertificate.getPublicKey().equals(caPublicKey))
+                    throw new IllegalStateException("CA signing key does not match issuer certificate");
+                issuerX500 = X500Name.getInstance(issuerCertificate.getSubjectX500Principal().getEncoded());
+            }
             X500Name subjectX500 = new X500Name(request.getSubjectDn());
 
             X509v3CertificateBuilder certBuilder = new JcaX509v3CertificateBuilder(
@@ -110,13 +118,26 @@ public class CertificateBuilderService {
             JcaX509ExtensionUtils extUtils = new JcaX509ExtensionUtils();
 
             // 5a. BasicConstraints: CRITICAL, cA = false (Strict leaf certificate enforcement)
+            if (!origin.isBlank()) {
+                String base = IssuerPolicy.origin(origin)+"/api/v1/";
+                var ocsp = new GeneralName(GeneralName.uniformResourceIdentifier,base+"ocsp");
+                var issuerUri = new GeneralName(GeneralName.uniformResourceIdentifier,base+"ca/issuer.der");
+                var distribution = new GeneralName(GeneralName.uniformResourceIdentifier,base+"crl/current");
+                certBuilder.addExtension(Extension.authorityInfoAccess,false,
+                    new AuthorityInformationAccess(new AccessDescription[]{
+                        new AccessDescription(AccessDescription.id_ad_ocsp,ocsp),
+                        new AccessDescription(AccessDescription.id_ad_caIssuers,issuerUri)}));
+                certBuilder.addExtension(Extension.cRLDistributionPoints,false,
+                    new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(
+                        new DistributionPointName(new GeneralNames(distribution)),null,null)}));
+            }
             certBuilder.addExtension(Extension.basicConstraints, true, new BasicConstraints(false));
 
             // 5b. Subject Key Identifier (SKI)
             certBuilder.addExtension(Extension.subjectKeyIdentifier, false, extUtils.createSubjectKeyIdentifier(subjectPublicKey));
 
             // 5c. Authority Key Identifier (AKI)
-            certBuilder.addExtension(Extension.authorityKeyIdentifier, false, extUtils.createAuthorityKeyIdentifier(caPublicKey));
+            certBuilder.addExtension(Extension.authorityKeyIdentifier, false, ca.getCertificatePem()==null || ca.getCertificatePem().isBlank() ? extUtils.createAuthorityKeyIdentifier(caPublicKey) : extUtils.createAuthorityKeyIdentifier(LeafIdentity.parse(ca.getCertificatePem())));
 
             // 5d. Key Usage
             int keyUsageMask = mapKeyUsages(profile != null ? profile.getKeyUsages() : Collections.emptyList());

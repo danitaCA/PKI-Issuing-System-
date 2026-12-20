@@ -60,11 +60,18 @@ public class CertificateController {
             @RequestParam(value = "serialNumber", required = false) String serialNumber,
             @RequestParam(value = "notAfterBefore", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime notAfterBefore,
+            @RequestParam(required=false) String profile,
+            @RequestParam(required=false) String owner,
+            @RequestParam(required=false) String issuer,
+            @RequestParam(required=false) LocalDateTime notBeforeAfter,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "10") int size) {
 
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<CertificateSummaryResponse> result = certificateQueryService.searchCertificates(
+        Page<CertificateSummaryResponse> result = profile!=null || owner!=null || issuer!=null || notBeforeAfter!=null
+                ? certificateQueryService.filter(status, commonName, serialNumber, notAfterBefore, pageable,
+                    profile, owner, issuer, notBeforeAfter,null)
+                : certificateQueryService.searchCertificates(
                 status, commonName, serialNumber, notAfterBefore, pageable
         );
         return ResponseEntity.ok(new PagedResponse<>(result));
@@ -74,12 +81,24 @@ public class CertificateController {
     @PreAuthorize("hasRole('END_ENTITY')")
     @Operation(summary = "View certificates owned by the currently authenticated End Entity")
     public ResponseEntity<PagedResponse<CertificateSummaryResponse>> getMyCertificates(
+            @RequestParam(required=false) String status,
+            @RequestParam(required=false) String commonName,
+            @RequestParam(required=false) String serialNumber,
+            @RequestParam(required=false) LocalDateTime notAfterBefore,
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required=false) String profile,
+            @RequestParam(required=false) String owner,
+            @RequestParam(required=false) String issuer,
+            @RequestParam(required=false) LocalDateTime notBeforeAfter,
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "10") int size) {
 
         Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<CertificateSummaryResponse> result = certificateQueryService.getMyCertificates(principal.getId(), pageable);
+        Page<CertificateSummaryResponse> result = profile!=null || issuer!=null || status!=null || commonName!=null
+                || serialNumber!=null || notBeforeAfter!=null || notAfterBefore!=null
+                ? certificateQueryService.filter(status, commonName, serialNumber, notAfterBefore, pageable,
+                    profile,null,issuer,notBeforeAfter,principal.getId())
+                : certificateQueryService.getMyCertificates(principal.getId(), pageable);
         return ResponseEntity.ok(new PagedResponse<>(result));
     }
 

@@ -75,10 +75,12 @@ public class SecurityConfig {
                         // OpenAPI / Swagger Documentation
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll()
                         // Public CA certificate and chain downloads
-                        .requestMatchers(HttpMethod.GET, "/api/v1/ca/certificate", "/api/v1/ca/chain").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/ca/certificate", "/api/v1/ca/issuer.der", "/api/v1/ca/chain").permitAll()
                         // Public Certificate download
                         .requestMatchers(HttpMethod.GET, "/api/v1/certificates/*/download").permitAll()
                         // Pre-flight CORS OPTIONS requests
+                        .requestMatchers(HttpMethod.POST, "/api/v1/ocsp").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/crl/current").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // Protected admin user management
                         .requestMatchers("/api/v1/admin/**").hasRole("CA_ADMIN")

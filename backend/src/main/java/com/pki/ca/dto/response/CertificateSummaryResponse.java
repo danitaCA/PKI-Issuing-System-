@@ -3,6 +3,7 @@ package com.pki.ca.dto.response;
 import java.time.LocalDateTime;
 
 public class CertificateSummaryResponse {
+    public String profileCode;
     private Long id;
     private Long requestId;
     private String serialNumber;

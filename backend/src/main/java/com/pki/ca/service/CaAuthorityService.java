@@ -46,6 +46,8 @@ import java.util.Optional;
 
 @Service
 public class CaAuthorityService {
+    @org.springframework.beans.factory.annotation.Value("${app.ca.trusted-root-sha256:}")
+    private String rootPin = "";
 
     private static final Logger log = LoggerFactory.getLogger(CaAuthorityService.class);
 
@@ -195,12 +197,21 @@ public class CaAuthorityService {
                 throw new BadRequestException("Imported certificate is not a CA certificate (basicConstraints CA=true required).", "PKI-40034");
             }
 
+            IssuerPolicy.verify(subCert,rootCert,rootPin);
+            if (!new org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(subCert).getSubject()
+                    .equals(new X500Name(ca.getSubjectDn())))
+                throw new BadRequestException("Unexpected issuing subject","PKI-40035");
+            if (ca.getStatus()!=CaStatus.INITIALIZING || caAuthorityRepository.findFirstByStatus(CaStatus.ACTIVE).isPresent())
+                throw new BadRequestException("Issuer activation requires an isolated pending authority","PKI-40035");
+
+            if (cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter token)
+                token.bindIssuer(ca.getHsmKeyAlias(),subCert);
             // 4. Update CA Authority Record
             ca.setSubjectDn(subCert.getSubjectX500Principal().getName());
             ca.setIssuerDn(subCert.getIssuerX500Principal().getName());
             ca.setSerialNumber(subCert.getSerialNumber().toString(16).toLowerCase());
-            ca.setCertificatePem(request.getCertificatePem().trim());
-            ca.setChainPem(request.getCertificatePem().trim() + "\n" + request.getRootCertificatePem().trim());
+            ca.setCertificatePem(certificateBuilderService.convertToPem(subCert).trim());
+            ca.setChainPem(ca.getCertificatePem() + "\n" + certificateBuilderService.convertToPem(rootCert).trim());
             ca.setNotBefore(LocalDateTime.ofInstant(subCert.getNotBefore().toInstant(), ZoneOffset.UTC));
             ca.setNotAfter(LocalDateTime.ofInstant(subCert.getNotAfter().toInstant(), ZoneOffset.UTC));
             ca.setStatus(CaStatus.ACTIVE);
@@ -216,7 +227,7 @@ public class CaAuthorityService {
             throw ex;
         } catch (Exception ex) {
             log.error("Failed to import CA certificate: {}", ex.getMessage(), ex);
-            throw new BadRequestException("Invalid or untrusted CA certificate bundle: " + ex.getMessage(), "PKI-40035");
+            throw new BadRequestException("Invalid or untrusted CA certificate bundle", "PKI-40035");
         }
     }
 
@@ -227,7 +238,8 @@ public class CaAuthorityService {
     @Transactional
     public void ensureDefaultTestCaHierarchy() {
         Optional<CaAuthority> existing = caAuthorityRepository.findFirstByStatus(CaStatus.ACTIVE);
-        String defaultAlias = "issuing-ca-key-01";
+        String defaultAlias = cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter
+                ? "pki-test-"+java.util.UUID.randomUUID() : "issuing-ca-key-01";
 
         if (existing.isPresent()) {
             CaAuthority ca = existing.get();
@@ -235,8 +247,7 @@ public class CaAuthorityService {
             if (cryptoProvider.keyExists(ca.getHsmKeyAlias())) {
                 return;
             }
-            log.info("HSM key for existing CA '{}' is missing in token cache. Re-bootstrapping hierarchy...", ca.getCaName());
-            caAuthorityRepository.delete(ca);
+            throw new IllegalStateException("Missing issuer key. Restore the existing binding before signing.");
         }
 
         log.info("Bootstrapping default isolated test CA hierarchy (Acme Offline Root CA -> Enterprise Issuing CA 01)...");
@@ -304,6 +315,8 @@ public class CaAuthorityService {
             ca.setHsmSlotId("1");
             ca.setAlgorithm("RSA-2048");
             ca.setCertificatePem(subCertPem);
+            if (cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter token)
+                token.bindIssuer(defaultAlias,subCert);
             ca.setChainPem(subCertPem + "\n" + rootCertPem);
             ca.setNotBefore(LocalDateTime.ofInstant(subNotBefore.toInstant(), ZoneOffset.UTC));
             ca.setNotAfter(LocalDateTime.ofInstant(subNotAfter.toInstant(), ZoneOffset.UTC));

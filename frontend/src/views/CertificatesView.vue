@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import LifecyclePanel from '../components/LifecyclePanel.vue';
+import { apiClient } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import {
   certificatesApi,
@@ -26,6 +28,20 @@ const pageSize = ref(10);
 // Filters
 const filterStatus = ref<CertificateStatus | ''>('');
 const filterCommonName = ref('');
+const extra = ref({profile:'', owner:'', issuer:'', notBeforeAfter:'', notAfterBefore:''});
+const history = ref<any[]>([]);
+const signer = ref('');
+const publication = ref<{current:boolean; automatic:boolean; lastCheck:string; consecutiveFailures:number; retryAfter:string}>();
+const manager = computed(() => !authStore.hasRole('ROLE_AUDITOR') && authStore.hasAnyRole(['ROLE_CA_ADMIN','ROLE_SECURITY_OFFICER']));
+async function refreshStatus(generate = false) {
+  try {
+    if (generate) await apiClient.post('/crl/generate');
+    publication.value = undefined;
+    publication.value = (await apiClient.get('/crl/status')).data;
+    history.value = (await apiClient.get('/crl/history')).data;
+    signer.value = (await apiClient.get('/ocsp/status')).data.signerAvailable ? 'Available' : 'Unavailable';
+  } catch { signer.value = 'Unknown'; errorMessage.value = 'Unable to complete status operation.'; }
+}
 const filterSerialNumber = ref('');
 
 // CA Authorities Data
@@ -56,6 +72,8 @@ async function fetchCertificates(page = 0) {
   try {
     if (isEndEntityOnly.value) {
       const res = await certificatesApi.getMyCertificates({
+        ...extra.value,
+        ...{ status: filterStatus.value || undefined, commonName: filterCommonName.value, serialNumber: filterSerialNumber.value },
         page: currentPage.value,
         size: pageSize.value
       });
@@ -64,6 +82,7 @@ async function fetchCertificates(page = 0) {
       totalPages.value = res.totalPages || 0;
     } else {
       const res = await certificatesApi.searchCertificates({
+        ...extra.value,
         status: filterStatus.value ? (filterStatus.value as CertificateStatus) : undefined,
         commonName: filterCommonName.value.trim() || undefined,
         serialNumber: filterSerialNumber.value.trim() || undefined,
@@ -93,8 +112,9 @@ async function fetchCaAuthorities() {
   }
 }
 
-function openInspectModal(cert: CertificateResponse) {
-  selectedCert.value = cert;
+async function openInspectModal(cert: CertificateResponse) {
+  try { selectedCert.value = await certificatesApi.getCertificate(cert.serialNumber); }
+  catch { errorMessage.value = 'Certificate details are unavailable.'; return; }
   inspectActiveTab.value = 'summary';
   copyFeedback.value = '';
   showInspectModal.value = true;
@@ -244,7 +264,33 @@ onMounted(() => {
     </div>
 
     <!-- TAB 1: CERTIFICATES REPOSITORY -->
+    <details v-if="manager || authStore.hasRole('ROLE_AUDITOR')" class="card" @toggle="refreshStatus()">
+      <summary>Revocation lists and OCSP</summary>
+      <p v-if="publication" role="status">
+        CRL {{ publication.current ? 'current' : 'unavailable or stale' }} ·
+        {{ publication.automatic ? 'Automatic' : 'Manual' }} · Last check {{ publication.lastCheck }}
+        <span v-if="publication.consecutiveFailures">
+          · Failures {{ publication.consecutiveFailures }} · Retry after {{ publication.retryAfter }}
+        </span>
+      </p>
+      <p v-else>CRL freshness unconfirmed</p>
+      <p>OCSP signing key availability · {{ signer }}</p>
+      <button class="btn btn-outline" @click="refreshStatus()">Refresh</button>
+      <button v-if="manager" class="btn btn-primary" @click="refreshStatus(true)">Publish full CRL</button>
+      <a href="/api/v1/crl/current" download="issuer.crl">Download current CRL</a>
+      <table><thead><tr><th>Number</th><th>Issued UTC</th><th>Next update UTC</th><th>Entries</th></tr></thead>
+        <tbody><tr v-for="item in history" :key="item.crl_number"><td>{{ item.crl_number }}</td><td>{{ item.this_update }}</td><td>{{ item.next_update }}</td><td>{{ item.revoked_entries_count }}</td></tr></tbody>
+      </table>
+    </details>
     <div v-if="activeTab === 'certificates'" class="tab-content">
+      <details><summary>Additional filters</summary>
+        <label>Profile code<input class="form-input" v-model="extra.profile"></label>
+        <label v-if="!isEndEntityOnly">Owner username<input class="form-input" v-model="extra.owner"></label>
+        <label>Issuer DN<input class="form-input" v-model="extra.issuer"></label>
+        <label>Valid from or after (UTC)<input type="datetime-local" v-model="extra.notBeforeAfter"></label>
+        <label>Expires by (UTC)<input type="datetime-local" v-model="extra.notAfterBefore"></label>
+        <button class="btn btn-outline" @click="fetchCertificates(0)">Apply filters</button>
+      </details>
       <!-- Search & Filters Toolbar -->
       <div v-if="!isEndEntityOnly" class="filter-toolbar card">
         <div class="filter-group">
@@ -288,7 +334,7 @@ onMounted(() => {
           </button>
           <button
             class="btn btn-outline"
-            @click="filterStatus = ''; filterCommonName = ''; filterSerialNumber = ''; fetchCertificates(0)"
+            @click="extra = {profile:'',owner:'',issuer:'',notBeforeAfter:'',notAfterBefore:''}; filterStatus = ''; filterCommonName = ''; filterSerialNumber = ''; fetchCertificates(0)"
           >
             Reset
           </button>
@@ -520,6 +566,8 @@ onMounted(() => {
 
           <!-- Tab: Summary -->
           <div v-if="inspectActiveTab === 'summary'" class="inspect-content">
+            <LifecyclePanel :cert="selectedCert" :manager="manager" :owner="isEndEntityOnly"
+              @changed="openInspectModal(selectedCert!); fetchCertificates(currentPage)" />
             <div class="detail-grid">
               <div class="detail-item full-width">
                 <span class="detail-label">Subject DN</span>

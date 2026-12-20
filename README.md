@@ -19,7 +19,7 @@ The **PKI Issuing Certificate Authority System** is an enterprise-grade, web-bas
 - **Hardware-Protected Private Keys:** The CA private signing key is generated inside a PKCS#11 cryptographic token boundary (SoftHSM2 for development/testing, physical HSM for production) and is **strictly non-exportable** (`CKA_EXTRACTABLE=false`). At no point does the CA private key exist in plaintext in database records, logs, or application memory.
 - **Client Key Sovereignty:** End Entity private keys are generated strictly on the client device and are **never** transmitted to the CA. Only PKCS#10 Certificate Signing Requests (CSRs) with proof-of-possession signatures are processed.
 - **Enforced Separation of Duties:** Strict Role-Based Access Control (RBAC) across five primary roles (`CA_ADMIN`, `RA_OPERATOR`, `SECURITY_OFFICER`, `AUDITOR`, `END_ENTITY`), preventing self-approval and unilateral rogue certificate issuance.
-- **Standards Compliance:** Full alignment with RFC 5280 (X.509 PKI Profile), RFC 6960 (OCSP), RFC 2986 (PKCS#10), and NIST SP 800-57 key management guidelines.
+- **Protocol scope.** X.509 issuance, PKCS#10 and a controlled OCSP POST profile. See the Phase 5.1 verification record for coverage and limitations.
 - **Tamper-Evident Auditing:** Every security-relevant event is recorded in an immutable, append-only audit trail chained via `HMAC-SHA256` signatures.
 
 ---
@@ -153,11 +153,10 @@ npm run dev
 
 ### Step 4: Run Automated Tests
 ```bash
-# Run 77 Backend Integration, Security & SoftHSM PKCS#11 Tests (JUnit 5 + Spring Boot Test)
-cd backend
-mvnw.cmd test
+# From the repository root in PowerShell with Maven and Java 21 on PATH
+& .\backend\verify-mysql.ps1
 
-# Run 23 Frontend Store, Component & API Client Tests (Vitest)
+# Run the Vue unit suite
 cd frontend
 npm run test:unit
 
@@ -222,4 +221,40 @@ Detailed design blueprints are available in the [`docs/phase-1/`](docs/phase-1/)
 - **Phase 3 (Registration Authority Workflow & Policy Enforcement):** COMPLETE & VERIFIED (56/56 backend, 18/18 frontend tests passed).
 - **Phase 4 (CA Cryptographic Signing Engine & Certificate Repository):** COMPLETE & VERIFIED (77/77 backend, 23/23 frontend tests passed, SoftHSM token signing active).
 
-Ready for stakeholder review before commencing Phase 5 (Certificate Lifecycle & Revocation Management).
+## Phase 5.1 verification
+
+Read the [independent audit](docs/phase-5/independent-security-audit.md), [remediation and operations report](docs/phase-5/phase-5.1-remediation-report.md) and [OpenSSL transcript](docs/phase-5/interoperability-verification.md). On Windows the verification script requires MySQL Server 8.0 binaries, an isolated initialized SoftHSM test token, Git for Windows OpenSSL and Maven on Java 21. It creates new loopback-only test schemas, runs package with all tests and shuts down its own server. Use -Bin for a nonstandard MySQL bin path and -Port for an unused local port. It writes generated artifacts to backend/target and prints the disposable data path for review. Never point the runner at a production token. Missing required infrastructure fails verification.
+
+## Phase 5 controlled deployment
+
+Run Flyway through Spring Boot against a backed-up database. V7 adds a signing journal and adopts the V5 CRL counter. V6 assumes V5 exists and previous links and revocations are unique. Resolve duplicate data through an audited investigation before migration. Keep the application and DB sessions in UTC. Use the existing Phase 4 PKCS#11 configuration with app.hsm.enabled=true and one active subordinate issuer. The token key must match the issuer certificate. Require cRLSign and digitalSignature for the respective protocols. Do not provision root keys. The test provider is for isolated tests only.
+
+The scheduler checks up to 500 overdue records each minute. Set app.lifecycle.expiration-cron to override the UTC schedule. Expiration occurs strictly after notAfter. Permanent revocation remains terminal, including after expiry. Retain certificates, audit events, revocations and complete CRLs indefinitely. Restrict the application database account to SELECT and INSERT on the event and CRL tables after migration. Archive logs separately under immutable retention.
+
+| Caller | Operation under /api/v1 |
+| --- | --- |
+| End entity | GET /certificates/my, POST /certificates/{serial}/renew on own active leaf |
+| RA operator | Review through existing enrollment and approval routes |
+| Independent security officer or CA admin | POST /certificates/{serial}/revoke and POST /crl/generate |
+| Officer, admin or auditor | GET /certificates/{serial}/audit, /crl/history, /crl/status and /ocsp/status |
+| Public | GET /crl/current, GET /ca/issuer.der and POST /ocsp |
+
+Auditor combinations cannot mutate lifecycle records. Owners report compromise to staff out of band. Staff verify identity and record the incident reference as justification. No private key material belongs in requests. Use permanent leaf reasons 0, 1, 3, 4, 5 or 9. CA and attribute authority compromise (2 and 10), hold and removal (6 and 8), and reserved 7 are excluded.
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/certificates?profile=TLS_SERVER&owner=alice&status=ACTIVE"
+curl -H "Authorization: Bearer $OWNER" -H 'Content-Type: application/json' -d @renew.json "$BASE/api/v1/certificates/$SERIAL/renew"
+curl -H "Authorization: Bearer $OFFICER" -H 'Content-Type: application/json' -d '{"reason":"KEY_COMPROMISE","justification":"Incident 123"}' "$BASE/api/v1/certificates/$SERIAL/revoke"
+curl -X POST -H "Authorization: Bearer $OFFICER" "$BASE/api/v1/crl/generate"
+curl -f "$BASE/api/v1/crl/current" -o issuer.crl
+openssl crl -inform DER -in issuer.crl -CAfile issuer.pem -verify -noout -text
+openssl ocsp -issuer issuer.pem -cert leaf.pem -url "$BASE/api/v1/ocsp" -no_nonce -CAfile trust.pem -resp_text
+```
+
+Use the trusted HTTPS origin for BASE. Supply profileCode, csrPem and optional validityDays in renew.json. Generate a fresh key locally and keep the subject and SAN sequence unchanged. Track the returned requestId in enrollment. Approval and issuance remain separate. Renewal leaves the predecessor active until expiration or revocation. Filters also include commonName, serialNumber, issuer, notBeforeAfter and notAfterBefore using ISO local UTC timestamps.
+
+Automatic publication polls every 15 seconds by default and refreshes ten minutes before nextUpdate. The CA crlValidityHours controls lifetime unless overridden. Use the manual endpoint for emergency publication. A missing, stale or superseded list returns 503. Restore token or database access and retry publication. Check the history after ambiguous commits. An issuer row lock serializes publication with revocation. The per-issuer counter must match committed history before allocation. Never prune history or restore an older database directly into service. Verify the high-water mark and reconcile all events first.
+
+Set PKI_PUBLICATION_ORIGIN to the HTTPS origin without a trailing slash. New certificates receive AIA and CDP paths. Older signed certificates remain unchanged and may require explicit responder and distribution URLs. Configure PKI_TRUSTED_ROOT_SHA256 as the independently verified SHA-256 fingerprint of the DER root. Leave CA_AUTO_BOOTSTRAP_ENABLED disabled outside isolated tests. Validate HTTPS host, path, MIME type, trust chain and reachability from the relying network before use. OCSP accepts one unsigned DER request up to 16 KiB with SHA-1 or SHA-256 CertID, without extensions or nonce. It signs directly with the issuer. No delegated key or cache is used. Wrong issuers receive unauthorized, unknown serials receive signed unknown and unavailable dependencies yield tryLater. Clients must enforce signature and five-minute freshness and fail closed on unavailable status. Limit traffic and body sizes at the ingress.
+
+See the [original implementation record](docs/phase-5/implementation-report.md) for historical results.

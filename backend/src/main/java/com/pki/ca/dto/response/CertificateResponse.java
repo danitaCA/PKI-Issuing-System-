@@ -4,6 +4,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public class CertificateResponse {
+    public String profileCode, keyAlgorithm, renewedFromSerial, renewedToSerial, revocationReason;
+    public int keyLength;
+    public LocalDateTime revokedAt;
     private Long certificateId;
     private Long requestId;
     private String serialNumber;

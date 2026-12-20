@@ -75,6 +75,14 @@ public class ProductionSecurityValidatorTest {
         ReflectionTestUtils.setField(validator, "bootstrapAdminPassword", STRONG_PASSWORD);
         ReflectionTestUtils.setField(validator, "corsAllowedOrigins", "https://pki.company.com,https://admin.pki.company.com");
 
+        env.setProperty("app.hsm.pin",java.util.UUID.randomUUID().toString());
+        env.setProperty("app.ca.trusted-root-sha256","ab".repeat(32));
+        env.setProperty("app.publication.origin","https://pki.example.org");
         assertThatCode(validator::validateSecurityConfiguration).doesNotThrowAnyException();
+        env.setProperty("app.hsm.enabled","false");
+        assertThatThrownBy(validator::validateSecurityConfiguration).isInstanceOf(IllegalStateException.class);
+        env.setProperty("app.hsm.enabled","true");
+        env.setProperty("app.ca.auto-bootstrap.enabled","true");
+        assertThatThrownBy(validator::validateSecurityConfiguration).isInstanceOf(IllegalStateException.class);
     }
 }

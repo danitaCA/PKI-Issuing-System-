@@ -144,7 +144,23 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
         return false;
     }
 
+    /** Attach the public issuer certificate to an existing non-exportable token object. */
+    public synchronized void bindIssuer(String alias, java.security.cert.X509Certificate issuer) throws Exception {
+        if (!issuer.getPublicKey().equals(getPublicKey(alias)) || issuer.getBasicConstraints()!=0)
+            throw new KeyStoreException("Issuer key mismatch");
+        if (keyStore.containsAlias(alias)) {
+            if (!issuer.equals(keyStore.getCertificate(alias))) throw new KeyStoreException("Alias already bound");
+            return;
+        }
+        var key=getPrivateKey(alias);
+        if (key.getEncoded()!=null) throw new KeyStoreException("Unexpected exportable signing key");
+        keyStore.setKeyEntry(alias,key,null,new Certificate[]{issuer});
+        if (!issuer.equals(keyStore.getCertificate(alias))) throw new KeyStoreException("Binding unavailable");
+    }
+
+    @jakarta.annotation.PreDestroy
     public void logout() {
+        tokenKeyCache.clear();
         if (pkcs11Provider instanceof java.security.AuthProvider authProvider) {
             try {
                 authProvider.logout();
@@ -197,7 +213,7 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
 
             // Verify non-extractability invariant
             if (privateKey.getEncoded() != null) {
-                log.warn("SECURITY WARNING: Private key returned non-null encoded bytes. Ensure CKA_EXTRACTABLE=FALSE is enforced.");
+                throw new KeyStoreException("Token policy requires a non-exportable private key");
             }
 
             // Verify key correspondence before trusting the key

@@ -23,7 +23,7 @@ public class SoftwareCryptoProvider implements CryptoProvider {
 
     private static final Logger log = LoggerFactory.getLogger(SoftwareCryptoProvider.class);
 
-    private static final Map<String, KeyPair> keyStore = new ConcurrentHashMap<>();
+    private final Map<String, KeyPair> keyStore = new ConcurrentHashMap<>();
 
     @Override
     public boolean isHsmAvailable() {

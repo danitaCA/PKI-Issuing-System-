@@ -39,7 +39,7 @@ public enum RevocationReasonCode {
     }
 
     public boolean isAllowedForLeaf() {
-        return this != CA_COMPROMISE && this != AA_COMPROMISE;
+        return this != CA_COMPROMISE && this != AA_COMPROMISE && this != CERTIFICATE_HOLD && this != REMOVE_FROM_CRL;
     }
 
     public static RevocationReasonCode fromCrlCode(int code) {

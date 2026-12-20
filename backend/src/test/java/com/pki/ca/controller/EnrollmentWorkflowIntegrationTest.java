@@ -59,7 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class EnrollmentWorkflowIntegrationTest {
 
     @Autowired
-    private MockMvc mockMvc;
+    MockMvc mockMvc;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -91,10 +91,10 @@ class EnrollmentWorkflowIntegrationTest {
     private User securityOfficerUser;
     private User auditorUser;
 
-    private String tokenEndEntityA;
+    String tokenEndEntityA;
     private String tokenEndEntityB;
     private String tokenRaOperator1;
-    private String tokenSecurityOfficer;
+    String tokenSecurityOfficer;
     private String tokenAuditor;
 
     @BeforeEach
@@ -134,6 +134,110 @@ class EnrollmentWorkflowIntegrationTest {
         });
     }
 
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate lifecycleDb;
+
+    String approveAndIssue(long id) throws Exception {
+        mockMvc.perform(post("/api/v1/ra/requests/" + id + "/approve")
+                .header("Authorization", "Bearer " + tokenRaOperator1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new ApproveRequestDto("Identity checked"))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        var result = mockMvc.perform(post("/api/v1/ca/requests/" + id + "/issue")
+                .header("Authorization", "Bearer " + tokenRaOperator1))
+            .andExpect(status().isCreated()).andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("serialNumber").asText();
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void lifecycleRoundTrip() throws Exception {
+        var csr = createCsrPem(2048,"CN=valid-app.internal.corp","valid-app.internal.corp");
+        var result = mockMvc.perform(post("/api/v1/enrollment/requests")
+                .header("Authorization","Bearer "+tokenEndEntityA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new EnrollmentSubmissionRequest("TLS_SERVER",365,csr))))
+            .andExpect(status().isCreated()).andReturn();
+        String serial = approveAndIssue(objectMapper.readTree(result.getResponse().getContentAsString()).get("requestId").asLong());
+        var path = "/api/v1/certificates/"+serial;
+        mockMvc.perform(get(path).header("Authorization","Bearer "+tokenEndEntityB))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(post(path+"/revoke").header("Authorization","Bearer "+tokenEndEntityA)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"reason\":\"SUPERSEDED\",\"justification\":\"test\"}"))
+            .andExpect(status().isForbidden());
+        for (String invalid : java.util.List.of("CA_COMPROMISE","REMOVE_FROM_CRL","CERTIFICATE_HOLD","7")) {
+            mockMvc.perform(post(path+"/revoke").header("Authorization","Bearer "+tokenSecurityOfficer)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\""+invalid+"\",\"justification\":\"test\"}"))
+                .andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get(path+"/audit").header("Authorization","Bearer "+tokenEndEntityB))
+            .andExpect(status().isForbidden());
+        var fresh = createCsrPem(2048,"CN=valid-app.internal.corp","valid-app.internal.corp");
+        var payload = objectMapper.writeValueAsString(new EnrollmentSubmissionRequest("TLS_SERVER",365,fresh));
+        mockMvc.perform(post(path+"/renew").header("Authorization","Bearer "+tokenEndEntityB)
+                .contentType(MediaType.APPLICATION_JSON).content(payload)).andExpect(status().isForbidden());
+        var renewal = mockMvc.perform(post(path+"/renew").header("Authorization","Bearer "+tokenEndEntityA)
+                .contentType(MediaType.APPLICATION_JSON).content(payload))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING_REVIEW")).andReturn();
+        var renewalId = objectMapper.readTree(renewal.getResponse().getContentAsString()).get("requestId").asLong();
+        mockMvc.perform(post("/api/v1/ca/requests/"+renewalId+"/issue")
+            .header("Authorization","Bearer "+tokenRaOperator1)).andExpect(status().isBadRequest());
+        var successor = approveAndIssue(renewalId);
+        for (String reason : java.util.List.of("SUPERSEDED","KEY_COMPROMISE")) {
+            mockMvc.perform(post(path+"/revoke").header("Authorization","Bearer "+tokenSecurityOfficer)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"reason\":\""+reason+"\",\"justification\":\"Replacement verified\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reason").value("SUPERSEDED"));
+        }
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(path)
+                .header("Authorization","Bearer "+tokenEndEntityA))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.renewedToSerial").value(successor))
+            .andExpect(jsonPath("$.status").value("REVOKED"));
+        assertThat(lifecycleDb.queryForObject("select count(*) from audit_events where resource_id=? and event_type='CERTIFICATE_REVOKED'",
+                Integer.class,serial)).isEqualTo(1);
+        mockMvc.perform(post("/api/v1/crl/generate").header("Authorization","Bearer "+tokenSecurityOfficer))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void concurrentRevocationsPreserveFirstEvent() throws Exception {
+        var csr = createCsrPem(2048,"CN=race.internal.corp","race.internal.corp");
+        var enrolled = mockMvc.perform(post("/api/v1/enrollment/requests")
+                .header("Authorization","Bearer "+tokenEndEntityA)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(new EnrollmentSubmissionRequest("TLS_SERVER",365,csr))))
+            .andExpect(status().isCreated()).andReturn();
+        long id = objectMapper.readTree(enrolled.getResponse().getContentAsString()).get("requestId").asLong();
+        String serial = approveAndIssue(id);
+        var gate = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.List<java.util.concurrent.Future<String>> results = new java.util.ArrayList<>();
+            for (String reason : java.util.List.of("KEY_COMPROMISE","SUPERSEDED")) {
+                results.add(pool.submit(() -> {
+                    gate.await(10,java.util.concurrent.TimeUnit.SECONDS);
+                    return mockMvc.perform(post("/api/v1/certificates/"+serial+"/revoke")
+                            .header("Authorization","Bearer "+tokenSecurityOfficer)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\""+reason+"\",\"justification\":\"test\"}"))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                }));
+            }
+            assertThat(results.get(0).get()).isEqualTo(results.get(1).get());
+            assertThat(lifecycleDb.queryForObject("select count(*) from revocation_records where serial_number=?",
+                    Integer.class,serial)).isEqualTo(1);
+            assertThat(lifecycleDb.queryForObject("select count(*) from audit_events where resource_id=? and event_type='CERTIFICATE_REVOKED'",
+                    Integer.class,serial)).isEqualTo(1);
+        } finally {
+            // Only the fixture issued above, in the isolated H2 test database.
+            lifecycleDb.update("delete from audit_events where resource_type='certificate' and resource_id=?",serial);
+            lifecycleDb.update("delete from revocation_records where serial_number=?",serial);
+            lifecycleDb.update("delete from certificates where serial_number=?",serial);
+            lifecycleDb.update("delete from issuance_attempts where request_id=?",id);
+        }
+    }
+
     private void ensureBaselineProfiles() {
         if (!profileRepository.existsByProfileCode("TLS_SERVER")) {
             CertificateProfile p = new CertificateProfile();
@@ -170,7 +274,7 @@ class EnrollmentWorkflowIntegrationTest {
         }
     }
 
-    private String createCsrPem(int keyBits, String subjectDn, String sanDns) throws Exception {
+    String createCsrPem(int keyBits, String subjectDn, String sanDns) throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
         kpg.initialize(keyBits, new SecureRandom());
         KeyPair kp = kpg.generateKeyPair();

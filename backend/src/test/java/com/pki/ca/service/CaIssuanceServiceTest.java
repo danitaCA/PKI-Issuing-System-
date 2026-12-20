@@ -99,7 +99,7 @@ class CaIssuanceServiceTest {
                 serialNumberGenerator,
                 cryptoProvider,
                 csrParserService,
-                profileValidationService
+                profileValidationService, mock(SigningJournal.class)
         );
 
         requester = new User("end_entity_a", "ee@test.com", "hash", "End Entity A");

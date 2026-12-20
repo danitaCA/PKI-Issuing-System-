@@ -171,6 +171,16 @@ class RootCaIsolationSecurityTest {
         X509Certificate subCert = new JcaX509CertificateConverter().setProvider("BC").getCertificate(subCertBuilder.build(rootSigner));
         String subCertPem = certificateBuilderService.convertToPem(subCert);
 
+        var invalidCertificates = new java.util.ArrayList<String>();
+        for (int depth : new int[]{0,1}) {
+            var invalid = new X509v3CertificateBuilder(rootDn,subSerial,subNotBefore,subNotAfter,
+                    subCsr.getSubject(),subCsr.getSubjectPublicKeyInfo());
+            invalid.addExtension(Extension.basicConstraints,true,new BasicConstraints(depth));
+            invalid.addExtension(Extension.keyUsage,true,new KeyUsage(depth==0 ? KeyUsage.keyCertSign :
+                    KeyUsage.digitalSignature | KeyUsage.cRLSign | KeyUsage.keyCertSign));
+            var wrong=new JcaX509CertificateConverter().setProvider("BC").getCertificate(invalid.build(rootSigner));
+            invalidCertificates.add(certificateBuilderService.convertToPem(wrong));
+        }
         // The offline root private key is destroyed or kept in air-gapped safe
         offlineRootKeyPair = null;
 
@@ -184,6 +194,15 @@ class RootCaIsolationSecurityTest {
 
         when(caAuthorityRepository.findById(10L)).thenReturn(Optional.of(initializedCa));
 
+        org.springframework.test.util.ReflectionTestUtils.setField(caAuthorityService,"rootPin","00".repeat(32));
+        assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq)).isInstanceOf(BadRequestException.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(caAuthorityService,"rootPin",
+                java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(rootCert.getEncoded())));
+        for (String invalidPem : invalidCertificates) {
+            importReq.setCertificatePem(invalidPem);
+            assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq)).isInstanceOf(BadRequestException.class);
+        }
+        importReq.setCertificatePem(certificateBuilderService.convertToPem(subCert));
         CaResponse caResp = caAuthorityService.importSignedCert(importReq);
 
         assertThat(caResp).isNotNull();

@@ -9,6 +9,17 @@
 
 ---
 
+## Implementation revision, 20 December 2026
+
+This revision supersedes conflicting proposals below. Architecture is under docs/phase-1. Phase 4 uses a single active issuer, UTC certificate timestamps, padded hex serials and structured log messages. V5 and entity fields already exist. Keep V1–V5 unchanged. Add V6 indexes, unique successor and predecessor constraints, and widen CRL PEM storage.
+
+* LifecycleController and CertificateRepository will lock the leaf before transitions. Only an independent security officer or CA administrator can POST /api/v1/certificates/{serial}/revoke with reason and justification. Owners contact staff. No hold or release in this permanent workflow. ACTIVE and existing SUSPENDED can expire strictly after validity. Only ACTIVE can become terminal REVOKED. Commit the event and audit with the transition.
+* Owner POST /api/v1/certificates/{serial}/renew uses EnrollmentService, fresh key, unchanged identity and profile. CaIssuanceService rechecks and links both normal and recovery paths. CertificateQueryService and CertificatesView expose details and filters.
+* StatusService uses CryptoProvider and BC 1.78.1 for full CRLs and direct issuer OCSP POST. Serialize CRL creation and revocation per issuer. Invalidate current DER on new events. No OCSP cache. SecurityConfig permits public protocol reads only. Use restricted audit and CRL history views.
+* Run focused clock, policy, migration and protocol tests, then Maven, Vitest and Vue build. Record actual integration coverage separately.
+
+Baseline mvn.cmd test ran 92 with one live SoftHSM error and one skip. npm.cmd run test:unit passed 23.
+
 ## 1. Executive Summary & Objective
 
 Phase 5 introduces comprehensive, production-grade **Certificate Lifecycle Management, Standardized Revocation, X.509 v2 CRL Generation and Publication, and RFC 6960 OCSP Responder Services** on top of the established Phase 1–4 foundational architecture.

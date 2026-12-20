@@ -138,6 +138,24 @@ class CertificateControllerIntegrationTest {
     }
 
     @Test
+    void raCannotPublishOrRevoke() throws Exception {
+        mockMvc.perform(post("/api/v1/crl/generate").header("Authorization","Bearer "+raOperatorToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/certificates/01/revoke").header("Authorization","Bearer "+raOperatorToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"SUPERSEDED\",\"justification\":\"test\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void publicProtocolEndpointsFailClosed() throws Exception {
+        mockMvc.perform(post("/api/v1/ocsp").contentType("application/ocsp-request").content(new byte[]{1}))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                    .bytes(com.pki.ca.service.StatusService.error(1)));
+        mockMvc.perform(get("/api/v1/crl/current")).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
     @DisplayName("GET /api/v1/certificates - 200 OK with paginated list for RA Operator")
     void shouldAllowRaOperatorToSearchCertificates() throws Exception {
         CertificateSummaryResponse summary = new CertificateSummaryResponse(

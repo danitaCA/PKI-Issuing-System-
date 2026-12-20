@@ -52,6 +52,7 @@ public class CaIssuanceService {
     private final SerialNumberGenerator serialNumberGenerator;
     private final CryptoProvider cryptoProvider;
     private final CsrParserService csrParserService;
+    private final SigningJournal journal;
     private final ProfileValidationService profileValidationService;
 
     public CaIssuanceService(EnrollmentRequestRepository enrollmentRequestRepository,
@@ -63,7 +64,8 @@ public class CaIssuanceService {
                              SerialNumberGenerator serialNumberGenerator,
                              CryptoProvider cryptoProvider,
                              CsrParserService csrParserService,
-                             ProfileValidationService profileValidationService) {
+                             ProfileValidationService profileValidationService, SigningJournal journal) {
+        this.journal=journal;
         this.enrollmentRequestRepository = enrollmentRequestRepository;
         this.certificateRepository = certificateRepository;
         this.issuanceAttemptRepository = issuanceAttemptRepository;
@@ -147,12 +149,22 @@ public class CaIssuanceService {
 
         // 7. CA Readiness & Token Key Availability Check
         CaAuthority ca = caAuthorityService.getActiveCa();
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (now.isBefore(ca.getNotBefore()) || now.isAfter(ca.getNotAfter())) {
             throw new HsmOperationException("Active Issuing CA certificate is not currently valid (expired or not yet valid).", "PKI-50010");
         }
         if (!cryptoProvider.keyExists(ca.getHsmKeyAlias())) {
             throw new HsmOperationException("CA signing key for alias '" + ca.getHsmKeyAlias() + "' not available in HSM.", "PKI-50003");
+        }
+
+        if (request.getRenewedCertificateSerial() != null) {
+            var old = certificateRepository.findLockedBySerialNumber(request.getRenewedCertificateSerial()).orElseThrow();
+            LeafIdentity.checkRenewal(old, request, LocalDateTime.now(ZoneOffset.UTC));
+            if (!parsedCsr.getPublicKeyFingerprint().equals(request.getPublicKeyFingerprint())
+                    || !parsedCsr.getSubjectDn().equals(request.getSubjectDn())
+                    || !Objects.equals(parsedCsr.getSanEntries(),request.getSanEntries())
+                    || certificateRepository.existsByPublicKeyFingerprint(request.getPublicKeyFingerprint()))
+                throw new BadRequestException("Renewal CSR mismatch or reused key","PKI-40055");
         }
 
         // 8. Reconciliation of Interrupted Prior Attempts (Failure Recovery)
@@ -161,6 +173,23 @@ public class CaIssuanceService {
             log.info("Reconciling previous SIGNED attempt for request ID: {}. Persisting without re-signing.", requestId);
             return reconcileSignedAttempt(priorAttempt.get(), request, ca, issuerUser, clientIp);
         }
+
+        var entry = journal.lookup(requestId);
+        if (entry.isPresent()) {
+            var signed = entry.get();
+            if (signed.issuer()!=ca.getId() || signed.pem()==null)
+                throw new com.pki.ca.exception.ConflictException("Signing outcome uncertain. Reconciliation required.","PKI-40953");
+            var recovery = new IssuanceAttempt();
+            recovery.setCaAuthority(ca);
+            recovery.setEnrollmentRequest(request);
+            recovery.setInitiatedBy(issuerUser);
+            recovery.setStatus(IssuanceAttemptStatus.SIGNED);
+            recovery.setAllocatedSerialNumber(signed.serial());
+            recovery.setSignedCertificatePem(signed.pem());
+            return reconcileSignedAttempt(recovery,request,ca,issuerUser,clientIp);
+        }
+        if (priorAttempt.isPresent())
+            throw new com.pki.ca.exception.ConflictException("Previous attempt requires reconciliation.","PKI-40953");
 
         // 9. Allocate Unique 128-bit Random Serial Number with Collision Retry Semantics
         String serialHex = allocateUniqueSerialNumber();
@@ -175,6 +204,8 @@ public class CaIssuanceService {
         attempt.setInitiatedBy(issuerUser);
         IssuanceAttempt savedAttempt = issuanceAttemptRepository.saveAndFlush(attempt);
 
+        journal.reserve(requestId,ca.getId(),serialHex,issuerUser.getId());
+
         // 11. HSM Signature & Certificate Construction
         savedAttempt.setStatus(IssuanceAttemptStatus.SIGNING);
         savedAttempt = issuanceAttemptRepository.saveAndFlush(savedAttempt);
@@ -185,6 +216,7 @@ public class CaIssuanceService {
             x509Cert = certificateBuilderService.buildAndSignCertificate(request, ca, serialBigInt);
             certPem = certificateBuilderService.convertToPem(x509Cert);
 
+            journal.record(requestId,serialHex,certPem);
             savedAttempt.setSignedCertificatePem(certPem);
             savedAttempt.setStatus(IssuanceAttemptStatus.SIGNED);
             savedAttempt = issuanceAttemptRepository.saveAndFlush(savedAttempt);
@@ -216,6 +248,7 @@ public class CaIssuanceService {
             certificate.setPublicKeyFingerprint(request.getPublicKeyFingerprint());
             certificate.setFingerprintSha256(fingerprintSha256);
             certificate.setStatus(CertificateStatus.ACTIVE);
+            linkRenewal(request,certificate,issuerUser);
 
             Certificate savedCertificate = certificateRepository.save(certificate);
 
@@ -252,6 +285,14 @@ public class CaIssuanceService {
             java.security.cert.CertificateFactory cf = java.security.cert.CertificateFactory.getInstance("X.509", "BC");
             X509Certificate x509Cert = (X509Certificate) cf.generateCertificate(new java.io.ByteArrayInputStream(pemBytes));
 
+            var issuer = LeafIdentity.parse(ca.getCertificatePem());
+            x509Cert.verify(issuer.getPublicKey());
+            if (!ca.getId().equals(attempt.getCaAuthority().getId())
+                    || !x509Cert.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())
+                    || x509Cert.getBasicConstraints()!=-1
+                    || !x509Cert.getSerialNumber().equals(new BigInteger(attempt.getAllocatedSerialNumber(),16))
+                    || !x509Cert.getPublicKey().equals(certificateBuilderService.extractPublicKeyFromCsr(request.getCsrPem())))
+                throw new IllegalStateException("Invalid recovery artifact");
             Certificate savedCertificate;
             Optional<Certificate> existing = certificateRepository.findByEnrollmentRequestId(request.getId());
             if (existing.isPresent()) {
@@ -275,6 +316,7 @@ public class CaIssuanceService {
                 certificate.setPublicKeyFingerprint(request.getPublicKeyFingerprint());
                 certificate.setFingerprintSha256(fingerprintSha256);
                 certificate.setStatus(CertificateStatus.ACTIVE);
+                linkRenewal(request,certificate,issuerUser);
 
                 savedCertificate = certificateRepository.save(certificate);
             }
@@ -295,6 +337,15 @@ public class CaIssuanceService {
             log.error("Failed to reconcile signed attempt ID: {}", attempt.getId(), ex);
             throw new HsmOperationException("Reconciliation failure for signed certificate: " + ex.getMessage(), ex, "PKI-50011");
         }
+    }
+
+    private void linkRenewal(EnrollmentRequest request, Certificate certificate, User issuerUser) {
+        if (request.getRenewedCertificateSerial() == null) return;
+        var old = certificateRepository.findLockedBySerialNumber(request.getRenewedCertificateSerial()).orElseThrow();
+        certificate.setRenewedFromSerial(old.getSerialNumber());
+        old.setRenewedToSerial(certificate.getSerialNumber());
+        certificateRepository.auditRenewal(issuerUser.getUsername(),old.getSerialNumber(),
+                certificate.getSerialNumber(),LocalDateTime.now(ZoneOffset.UTC));
     }
 
     /**

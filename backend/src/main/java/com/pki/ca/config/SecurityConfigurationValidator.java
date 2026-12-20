@@ -79,6 +79,17 @@ public class SecurityConfigurationValidator {
                 }
             }
 
+            if (!environment.getProperty("app.hsm.enabled",Boolean.class,true)
+                    || environment.getProperty("app.ca.auto-bootstrap.enabled",Boolean.class,false)
+                    || !environment.getProperty("app.crl.enabled",Boolean.class,true)
+                    || environment.acceptsProfiles(Profiles.of("dev","test")))
+                throw new IllegalStateException("Unsafe production CA configuration");
+            String pin=environment.getProperty("app.hsm.pin","");
+            if (pin.isBlank() || pin.equals("123456"))
+                throw new IllegalStateException("An external token PIN is required");
+            if (!environment.getProperty("app.ca.trusted-root-sha256","").matches("(?i)[0-9a-f]{64}"))
+                throw new IllegalStateException("Missing trusted root fingerprint");
+            com.pki.ca.service.IssuerPolicy.origin(environment.getProperty("app.publication.origin",""));
             logger.info("Production security configuration validated successfully. Invariants enforced.");
         } else {
             logger.debug("Non-production profile active. Standard development safeguards in effect.");

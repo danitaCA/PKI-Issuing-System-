@@ -5,6 +5,10 @@ export type CertificateStatus = 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'SUSPENDED';
 export type CaStatus = 'INITIALIZING' | 'ACTIVE' | 'SUSPENDED' | 'RETIRED';
 
 export interface CertificateResponse {
+  renewedFromSerial?: string;
+  renewedToSerial?: string;
+  revocationReason?: string;
+  revokedAt?: string;
   certificateId: number;
   serialNumber: string;
   subjectDn: string;

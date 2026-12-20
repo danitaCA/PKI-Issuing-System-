@@ -227,6 +227,30 @@ class IssuanceCrashRecoveryIntegrationTest {
         assertThat(retryResponse.getCertificatePem()).isEqualTo(initialResponse.getCertificatePem());
     }
 
+    @Autowired private com.pki.ca.service.SigningJournal journal;
+
+    @Test void uncertainOutcomeBlocksAnotherSignature() {
+        var request=createApprovedRequest("uncertain.internal.corp");
+        var serial="ab00112233445566778899aabbccddee";
+        journal.reserve(request.getId(),caAuthority.getId(),serial,operator.getId());
+        org.junit.jupiter.api.Assertions.assertThrows(com.pki.ca.exception.ConflictException.class,
+            ()->caIssuanceService.issueCertificate(request.getId(),operatorPrincipal,"127.0.0.1"));
+        assertThat(certificateRepository.findByEnrollmentRequestId(request.getId())).isEmpty();
+        assertThat(issuanceAttemptRepository.findByEnrollmentRequestId(request.getId())).isEmpty();
+    }
+
+    @Test void durableJournalRecoversExactArtifact() {
+        var request=createApprovedRequest("journal.internal.corp");
+        var serial="ab11112233445566778899aabbccddee";
+        journal.reserve(request.getId(),caAuthority.getId(),serial,operator.getId());
+        var signed=certificateBuilderService.buildAndSignCertificate(request,caAuthority,new BigInteger(serial,16));
+        var pem=certificateBuilderService.convertToPem(signed);
+        journal.record(request.getId(),serial,pem);
+        var recovered=caIssuanceService.issueCertificate(request.getId(),operatorPrincipal,"127.0.0.1");
+        assertThat(recovered.getCertificatePem()).isEqualTo(pem);
+        assertThat(recovered.getSerialNumber()).isEqualTo(serial);
+    }
+
     private EnrollmentRequest createApprovedRequest(String cn) {
         String csrPem = generateTestCsrPem(cn);
 

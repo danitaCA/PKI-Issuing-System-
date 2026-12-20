@@ -145,11 +145,18 @@ public class GlobalExceptionHandler {
                 "https://pki.internal.corp/errors/HSM_OPERATION_FAILED",
                 "Cryptographic Provider Error",
                 HttpStatus.SERVICE_UNAVAILABLE.value(),
-                ex.getMessage(),
+                "Signing service unavailable. Check operation status before retrying.",
                 request.getRequestURI(),
                 ex.getErrorCode()
         );
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(problem);
+    }
+
+    @ExceptionHandler(org.springframework.dao.PessimisticLockingFailureException.class)
+    public ResponseEntity<ProblemDetailResponse> contention(HttpServletRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ProblemDetailResponse(
+            "about:blank","Transaction conflict",409,"Refresh operation status before retrying.",
+            request.getRequestURI(),"PKI-40954"));
     }
 
     @ExceptionHandler(Exception.class)

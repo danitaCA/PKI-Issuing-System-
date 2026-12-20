@@ -34,6 +34,13 @@ public class CaManagementController {
         return ResponseEntity.ok(caAuthorityService.getCaMetadata());
     }
 
+    @GetMapping(value="/issuer.der",produces="application/pkix-cert")
+    public byte[] issuerDer() throws Exception {
+        var pem=caAuthorityService.getCaCertificatePem();
+        return java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(
+            new java.io.ByteArrayInputStream(pem.getBytes(java.nio.charset.StandardCharsets.US_ASCII))).getEncoded();
+    }
+
     @GetMapping(value = "/certificate", produces = "application/x-pem-file")
     @Operation(summary = "Download public X.509 certificate of the Issuing CA")
     public ResponseEntity<byte[]> downloadCaCertificate() {
