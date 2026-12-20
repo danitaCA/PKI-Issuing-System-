@@ -30,12 +30,19 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus
+        include: health
       base-path: /actuator
   endpoint:
     health:
-      show-details: when_authorized
-      roles: ROLE_CA_ADMIN,ROLE_SECURITY_OFFICER
+      show-details: never
+      show-components: never
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState,operations
   info:
     env:
       enabled: false

@@ -48,6 +48,11 @@ public class User {
     @Column(name = "version", nullable = false)
     private int version = 0;
 
+    @Column(name="session_epoch",nullable=false)
+    private long sessionEpoch;
+    public long getSessionEpoch() { return sessionEpoch; }
+    public void invalidateSessions() { sessionEpoch++; }
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(
             name = "user_roles",

@@ -206,6 +206,15 @@ public class StatusServiceTest {
         assertThrows(Exception.class,service::current);
     }
 
+    @Test void expiredPublicationCannotBeServed() throws Exception {
+        service.generate("operator");
+        assertNotNull(service.current());
+        var current=new org.bouncycastle.cert.X509CRLHolder(service.current());
+        var expiry=current.getNextUpdate().toInstant();
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"clock",Clock.fixed(expiry,ZoneOffset.UTC));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,service::current);
+    }
+
     @Test void fullCrl() throws Exception {
         assertEquals(1,service.generate("operator"));
         assertEquals(2,service.generate("operator"));

@@ -36,7 +36,9 @@ public class MySqlMigrationAndPersistenceIntegrationTest {
         assertThat(phaseFive.migrate().migrationsExecuted).isEqualTo(3);
         phaseFive.validate();
         var current = Flyway.configure().dataSource(url,"pki_test",MySqlSupport.password()).load();
-        assertThat(current.migrate().migrationsExecuted).isEqualTo(flyway.info().applied().length-7);
+        assertThat(Flyway.configure().dataSource(url,"pki_test",MySqlSupport.password()).target("8").load()
+                .migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(current.migrate().migrationsExecuted).isEqualTo(flyway.info().applied().length-8);
         current.validate();
         assertThat(current.migrate().migrationsExecuted).isZero();
         try (var c = java.sql.DriverManager.getConnection(url,"pki_test",MySqlSupport.password())) {
@@ -66,7 +68,7 @@ public class MySqlMigrationAndPersistenceIntegrationTest {
 
         // 1. Verify Flyway info on MySQL 8
         var applied = flyway.info().applied();
-        assertThat(applied).hasSizeGreaterThanOrEqualTo(8);
+        assertThat(applied).hasSizeGreaterThanOrEqualTo(9);
         assertThat(applied).anyMatch(m -> m.getVersion().getVersion().equals("1"));
         assertThat(applied).anyMatch(m -> m.getVersion().getVersion().equals("2"));
         assertThat(applied).anyMatch(m -> m.getVersion().getVersion().equals("3"));

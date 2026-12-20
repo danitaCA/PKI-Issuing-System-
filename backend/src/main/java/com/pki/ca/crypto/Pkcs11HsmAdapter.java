@@ -51,6 +51,32 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
     private KeyStore keyStore;
     private final Map<String, KeyPair> tokenKeyCache = new ConcurrentHashMap<>();
     private volatile boolean initialized = false;
+    private volatile boolean authenticationFailed;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.pki.ca.ops.Signals signals;
+
+    public boolean authenticationFailed() { return authenticationFailed; }
+
+    public boolean probe(String alias,PublicKey expected) {
+        if(!isHsmAvailable()) return false;
+        long start=System.nanoTime();
+        boolean success=false;
+        try {
+            success=keyStore.getKey(alias,null) instanceof PrivateKey &&
+                expected.equals(keyStore.getCertificate(alias).getPublicKey());
+            return success;
+        } catch(Exception unavailable) { return false; }
+        finally { observe("key_probe",success,start); }
+    }
+
+    private void observe(String action,boolean ok,long start) {
+        try {
+            if(signals!=null) {
+                signals.elapsed(action,ok?"ok":"failed",start);
+                if(!ok) signals.event("hsm");
+            }
+        } catch(RuntimeException ignored) { log.warn("HSM telemetry unavailable"); }
+    }
 
     public Pkcs11HsmAdapter() {
     }
@@ -114,6 +140,7 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
             char[] pinChars = (tokenPin != null) ? tokenPin.toCharArray() : null;
             this.keyStore.load(null, pinChars);
 
+            authenticationFailed=false;
             this.initialized = true;
             log.info("SunPKCS11 provider '{}' registered and token authenticated successfully. (SoftHSM dev/test emulation active)",
                     this.pkcs11Provider.getName());
@@ -121,6 +148,7 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
         } catch (Exception ex) {
             this.initialized = false;
             if (isPinIncorrect(ex)) {
+                authenticationFailed=true;
                 log.error("AUDIT [HSM_AUTH_FAILED]: Incorrect token PIN supplied for PKCS#11 token");
                 throw new HsmOperationException("PKCS#11 token authentication failed: Incorrect token PIN.", ex, "PKI-50002");
             }
@@ -257,6 +285,7 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
 
     @Override
     public boolean keyExists(String alias) {
+        if(!isHsmAvailable()) return false;
         if (tokenKeyCache.containsKey(alias)) {
             return true;
         }
@@ -309,11 +338,27 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
 
     @Override
     public ContentSigner createContentSigner(String alias, String signatureAlgorithm) {
+        if(!isHsmAvailable()) throw new HsmOperationException("Token unavailable","PKI-50003");
         PrivateKey privateKey = getPrivateKey(alias);
         try {
             JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(signatureAlgorithm);
             signerBuilder.setProvider(pkcs11Provider);
-            return signerBuilder.build(privateKey);
+            var delegate=signerBuilder.build(privateKey);
+            return new ContentSigner() {
+                public org.bouncycastle.asn1.x509.AlgorithmIdentifier getAlgorithmIdentifier() {
+                    return delegate.getAlgorithmIdentifier();
+                }
+                public java.io.OutputStream getOutputStream() { return delegate.getOutputStream(); }
+                public byte[] getSignature() {
+                    long start=System.nanoTime();
+                    boolean success=false;
+                    try {
+                        byte[] result=delegate.getSignature();
+                        success=true;
+                        return result;
+                    } finally { observe("hsm_sign",success,start); }
+                }
+            };
         } catch (Exception ex) {
             log.error("AUDIT [HSM_SIGNING_FAILED]: Failed to create ContentSigner for alias '{}': {}", alias, ex.getMessage());
             throw new HsmOperationException("Failed to initialize HSM signature operator: " + ex.getMessage(), ex, "PKI-50006");

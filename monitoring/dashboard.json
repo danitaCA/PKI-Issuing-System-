@@ -1,0 +1,181 @@
+{
+  "uid": "issuing-ops",
+  "title": "Issuing authority operations",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Scrape availability",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=\"issuing-ca\"}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Issuance readiness",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pki_ready and on(instance) (time() - pki_sample_unixtime < 90)"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Certificates issued per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(pki_operation_seconds_count{operation=\"issuance\",outcome=\"ok\"}[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Approval backlog",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pki_pending"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Oldest unpublished revocation · seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pki_propagation_seconds"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Minimum CRL lifetime · seconds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pki_crl_remaining_seconds"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Failures per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(kind) (rate(pki_failures_total[5m]))"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Journal backlog",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "pki-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 21,
+        "w": 12,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "pki_journal"
+        }
+      ]
+    }
+  ]
+}

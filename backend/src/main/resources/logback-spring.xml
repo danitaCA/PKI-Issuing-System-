@@ -1,0 +1,6 @@
+<configuration>
+  <appender name="SAFE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder class="com.pki.ca.ops.SafeEncoder"/>
+  </appender>
+  <root level="${PKI_LOG_LEVEL:-INFO}"><appender-ref ref="SAFE"/></root>
+</configuration>

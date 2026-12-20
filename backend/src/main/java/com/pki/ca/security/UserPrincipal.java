@@ -14,6 +14,8 @@ import java.util.stream.Collectors;
 public class UserPrincipal implements UserDetails {
 
     private final Long id;
+    private long sessionEpoch;
+    public long getSessionEpoch() { return sessionEpoch; }
     private final String username;
     private final String email;
     private final String password;
@@ -42,7 +44,7 @@ public class UserPrincipal implements UserDetails {
                 .map(role -> new SimpleGrantedAuthority(role.getName().name()))
                 .collect(Collectors.toList());
 
-        return new UserPrincipal(
+        var principal = new UserPrincipal(
                 user.getId(),
                 user.getUsername(),
                 user.getEmail(),
@@ -53,6 +55,8 @@ public class UserPrincipal implements UserDetails {
                 user.isEnabled(),
                 authorities
         );
+        principal.sessionEpoch=user.getSessionEpoch();
+        return principal;
     }
 
     public Long getId() {

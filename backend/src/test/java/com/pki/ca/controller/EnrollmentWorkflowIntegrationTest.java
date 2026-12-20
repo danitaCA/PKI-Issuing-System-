@@ -93,7 +93,7 @@ class EnrollmentWorkflowIntegrationTest {
 
     String tokenEndEntityA;
     private String tokenEndEntityB;
-    private String tokenRaOperator1;
+    String tokenRaOperator1;
     String tokenSecurityOfficer;
     private String tokenAuditor;
 
@@ -101,6 +101,30 @@ class EnrollmentWorkflowIntegrationTest {
     void setUp() {
         enrollmentRepository.deleteAll();
         prepareUsers();
+    }
+
+    @Test void operationalBoundariesAndSessionRevocation() throws Exception {
+        mockMvc.perform(get("/api/v1/system/health")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.database").doesNotExist());
+        mockMvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk())
+            .andExpect(jsonPath("$.components").doesNotExist());
+        mockMvc.perform(get("/actuator/health/readiness"))
+            .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.components").doesNotExist());
+        for(String path:java.util.List.of("/actuator/env","/actuator/metrics","/actuator/health",
+                "/api/v1/operations","/api/v1/operations/metrics")) {
+            mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mockMvc.perform(get(path).header("Authorization","Bearer "+tokenEndEntityA)).andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post("/api/v1/operations/alerts/1/acknowledge").header("Authorization","Bearer "+tokenAuditor))
+            .andExpect(status().isForbidden());
+        var response=mockMvc.perform(get("/api/v1/operations/metrics").header("X-Request-ID","forged")
+            .header("Authorization","Bearer "+tokenSecurityOfficer)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(response.getHeader("X-Request-ID")).matches("[0-9a-f-]{36}");
+        assertThat(response.getContentAsString()).doesNotContain(tokenSecurityOfficer,"test_sec_officer","@pki.test","BEGIN ");
+        mockMvc.perform(post("/api/v1/auth/logout").header("Authorization","Bearer "+tokenSecurityOfficer))
+            .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/operations").header("Authorization","Bearer "+tokenSecurityOfficer))
+            .andExpect(status().isUnauthorized());
     }
 
     String ceremonyAdmin() {

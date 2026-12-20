@@ -18,6 +18,8 @@ import java.io.IOException;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    @org.springframework.beans.factory.annotation.Value("${PKI_SCRAPE_TOKEN:}")
+    private String scrapeToken;
     private final JwtTokenProvider tokenProvider;
     private final CustomUserDetailsService userDetailsService;
 
@@ -34,12 +36,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             String jwt = getJwtFromRequest(request);
+            if("GET".equals(request.getMethod()) && "/api/v1/operations/metrics".equals(request.getRequestURI())
+                    && jwt!=null && scrapeToken!=null && scrapeToken.length()>=32
+                    && java.security.MessageDigest.isEqual(jwt.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        scrapeToken.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                    "metrics",null,java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_METRICS"))));
+                jwt=null;
+            }
 
             if (StringUtils.hasText(jwt) && tokenProvider.validateToken(jwt)) {
                 String username = tokenProvider.getUsernameFromToken(jwt);
                 UserDetails userDetails = userDetailsService.loadUserByUsername(username);
 
-                if (userDetails.isEnabled() && userDetails.isAccountNonLocked()) {
+                if (userDetails instanceof UserPrincipal p && tokenProvider.current(jwt,p) && userDetails.isEnabled() && userDetails.isAccountNonLocked()) {
                     UsernamePasswordAuthenticationToken authentication =
                             new UsernamePasswordAuthenticationToken(userDetails, null, userDetails.getAuthorities());
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

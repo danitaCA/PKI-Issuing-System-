@@ -33,6 +33,8 @@ public class UserService {
     private static final Logger logger = LoggerFactory.getLogger(UserService.class);
 
     private final UserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pki.ca.repository.UserTokenRepository tokens;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
 
@@ -146,6 +148,8 @@ public class UserService {
             user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         }
 
+        user.invalidateSessions();
+        tokens.revokeAllTokensForUser(user);
         User updatedUser = userRepository.save(user);
         logger.info("AUDIT [USER_UPDATED]: User '{}' (id: {}) updated. Status: {}, Roles: {}",
                 updatedUser.getUsername(), updatedUser.getId(), updatedUser.getStatus(),
@@ -170,6 +174,8 @@ public class UserService {
         user.setStatus(UserStatus.LOCKED);
         user.setLockedUntil(LocalDateTime.now().plusMinutes(duration));
 
+        user.invalidateSessions();
+        tokens.revokeAllTokensForUser(user);
         User updatedUser = userRepository.save(user);
         logger.warn("AUDIT [USER_LOCKED]: User '{}' (id: {}) administratively locked for {} minutes. Reason: {}",
                 updatedUser.getUsername(), updatedUser.getId(), duration, reason);
@@ -185,6 +191,8 @@ public class UserService {
         user.setFailedAttempts(0);
         user.setLockedUntil(null);
 
+        user.invalidateSessions();
+        tokens.revokeAllTokensForUser(user);
         User updatedUser = userRepository.save(user);
         logger.info("AUDIT [USER_UNLOCKED]: User '{}' (id: {}) administratively unlocked.",
                 updatedUser.getUsername(), updatedUser.getId());

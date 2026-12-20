@@ -15,6 +15,8 @@ public class CrlPublication {
     private final boolean enabled;
     private final int maxBackoff;
     private volatile int failures;
+    private volatile String tickOutcome="skipped";
+    public String tickOutcome() { return tickOutcome; }
     private volatile Instant retry = Instant.EPOCH;
     private volatile String result = "NOT_CHECKED";
 
@@ -31,15 +33,18 @@ public class CrlPublication {
 
     @Scheduled(fixedDelayString="${app.crl.poll-ms:15000}",initialDelayString="${app.crl.poll-ms:15000}")
     public void tick() {
+        tickOutcome="skipped";
         if (!enabled || clock.instant().isBefore(retry)) return;
+        tickOutcome="ok";
         try {
             for(Long id:db.queryForList("select id from ca_authorities where status='RETIRING'",Long.class)) {
                 try { status.refreshIssuer(id); }
-                catch(Exception e) { record("CRL_FAILED","scheduler","FAILURE"); }
+                catch(Exception e) { tickOutcome="failed"; record("CRL_FAILED","scheduler","FAILURE"); }
             }
             run(null);
         }
         catch (Exception failure) {
+            tickOutcome="failed";
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("CRL publication unavailable. Retry after {}",retry);
         }
     }

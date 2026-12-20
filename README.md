@@ -1,5 +1,13 @@
 # PKI Issuing Certificate Authority System
 
+## Phase 7 · Operations and security
+
+Read the [implementation report](docs/phase-7/implementation-report.md), [monitoring configuration](docs/phase-7/monitoring-architecture.md), [metrics](docs/phase-7/metrics-reference.md), [alert policy](docs/phase-7/alerting-policy.md) and [incident runbooks](docs/phase-7/operational-runbooks.md). V9 adds session invalidation, operational records and an audit consistency floor. Existing JWTs require a new login. Back up and verify V8 before migration. The [independent seal ceremony](docs/phase-7/audit-checkpoint-architecture.md) and [V9 archive requirements](docs/phase-7/backup-governance.md) supersede the earlier backup CLI instructions.
+
+After sign-in, CA administrators, security officers and auditors can view operations on the dashboard. Only eligible administrators and officers can acknowledge alerts. Liveness and readiness are available at /actuator/health/liveness and /actuator/health/readiness. Do not restart the application solely on readiness failure. Other Actuator paths are denied.
+
+Use the existing Windows verification script on an isolated host. See the [failure exercise](docs/phase-7/operational-failure-exercise.md) and [security verification](docs/phase-7/security-verification-report.md) for coverage. Local Prometheus and Grafana are optional Compose profiles. Independent audit custody, secure secret provisioning, host monitoring and storage retention require separate operational setup.
+
 ## Phase 6 · Issuer lifecycle and controlled recovery
 
 Start with the [implementation report](docs/phase-6/implementation-report.md), [state machine](docs/phase-6/ca-lifecycle-state-machine.md), [rollover ceremony](docs/phase-6/ca-rollover-ceremony.md) and [compromise checklist](docs/phase-6/ca-compromise-response.md). These supersede earlier single-issuer instructions. Back up before V8. Disable automatic bootstrap, configure the independent root SHA-256 fingerprint and preserve the original HTTPS publication origin.

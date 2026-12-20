@@ -89,7 +89,9 @@ public class RolloverRecoveryTest {
             assertTrue(child.waitFor(240,TimeUnit.SECONDS));
             assertEquals(0,child.exitValue());
         } finally { if(child.isAlive()) child.destroyForcibly().waitFor(); }
-        recover(dir,pin,store);
+        System.setProperty("pki.recovery.root",dir.toString());
+        try { recover(dir,pin,store); }
+        finally { System.clearProperty("pki.recovery.root"); }
     }
 
     private static void config(Path dir,Path store) throws Exception {
@@ -135,8 +137,15 @@ public class RolloverRecoveryTest {
         bytes[42]^=1;
         Files.write(archive,bytes);
         assertThrows(javax.crypto.AEADBadTagException.class,()->RecoveryVault.main(restore));
+        String[] verify={"verify","pki_roll",vault.toString(),store.toString(),dk,tk,anchor};
+        assertThrows(javax.crypto.AEADBadTagException.class,()->RecoveryVault.main(verify));
+        var source=new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+            MySqlSupport.url("pki_roll"),"pki_test",MySqlSupport.password()));
+        assertEquals("INVALID",source.queryForObject("select result from ops_backup",String.class));
+        evidence("altered AES-GCM archive rejected, source inventory INVALID");
         bytes[42]^=1;
         Files.write(archive,bytes);
+        RecoveryVault.main(verify);
         assertFalse(Files.exists(dest));
         long started=System.nanoTime();
         RecoveryVault.main(restore);
@@ -155,10 +164,13 @@ public class RolloverRecoveryTest {
             "release","pki_restore",vault.toString(),dest.toString(),anchor,
             AuthorityLifecycle.fingerprint(Files.readString(dir.resolve("root.pem"))));
         pb.environment().put("RECOVERY_LIBRARY","C:/SoftHSM2/lib/softhsm2-x64.dll");
+        pb.environment().put("PKI_RECOVERY_ROOT",dir.toString());
         pb.environment().put("RECOVERY_SLOT","0");
         pb.environment().put("RECOVERY_PIN",pin);
         assertEquals(0,pb.redirectOutput(Path.of("target","release.log").toFile()).start().waitFor());
         new RecoveryGate(db);
+        assertEquals("RESTORED",db.queryForObject("select result from ops_backup",String.class));
+        assertEquals(1,db.queryForObject("select count(*) from ops_exercise where outcome='VERIFIED'",Integer.class));
         var p=child(dir,pin,"restart");
         assertEquals(0,p.waitFor());
         Files.writeString(Path.of("target","recovery-time.txt"),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)+" ms");
@@ -181,7 +193,7 @@ public class RolloverRecoveryTest {
                 "--app.hsm.provider-name=PhaseSix","--app.ca.auto-bootstrap.enabled=false",
                 "--app.hsm.slot-list-index=0","--app.hsm.pin="+System.getenv("PHASE6_PIN"),
                 "--app.ca.trusted-root-sha256="+AuthorityLifecycle.fingerprint(root),
-                "--app.crl.enabled=false","--app.publication.origin=https://issuer.example.org")) {
+                "--app.ops.cooldown-seconds=0","--app.ops.timeout-ms=10000","--app.crl.enabled=false","--app.publication.origin=https://issuer.example.org")) {
             tools.base="http://127.0.0.1:"+app.getWebServer().getPort()+"/api/v1/";
             var mvc=MockMvcBuilders.webAppContextSetup(app).apply(springSecurity()).build();
             app.getBeanFactory().registerSingleton("auditMockMvc",mvc);
@@ -239,7 +251,13 @@ public class RolloverRecoveryTest {
                     mvc.perform(post("/api/v1/certificates/"+serial+"/revoke").header("Authorization","Bearer "+fixture.tokenSecurityOfficer)
                         .contentType("application/json").content("{\"reason\":\"KEY_COMPROMISE\",\"justification\":\"Controlled verification\"}"))
                         .andExpect(status().isOk());
+                    if(i==2) outage(app,fixture,mvc,json);
                     assertTrue(statusService.refreshIssuer(i)>0);
+                    if(i==2) {
+                        app.getBean(com.pki.ca.ops.Operations.class).refresh();
+                        assertNotNull(statusService.current(2));
+                        evidence("successor CRL published and verified");
+                    }
                 }
             }
             for(int i=1;i<=2;i++) {
@@ -263,12 +281,92 @@ public class RolloverRecoveryTest {
                 assertEquals(2,statusService.generate("recovery-check"));
                 issue(dir,fixture,json,mvc,tools,3);
                 tools.openssl(0,"verify","-CAfile","root.pem","-untrusted","issuer2.pem","leaf3.pem");
+                auditExercise(app,dir);
                 mvc.perform(post("/api/v1/issuers/2/compromise").header("Authorization","Bearer "+fixture.tokenSecurityOfficer)
                     .contentType("application/json").content("{\"reason\":\"Recovery drill\"}")).andExpect(status().isOk());
                 assertThrows(RuntimeException.class,()->statusService.generate("denied"));
                 assertThrows(RuntimeException.class,()->statusService.current(2));
                 assertThrows(RuntimeException.class,()->app.getBean(CaAuthorityService.class).getActiveCa());
             }
+        }
+    }
+
+    private static void evidence(String text) {
+        System.out.println(java.time.Instant.now()+" DRILL "+text);
+    }
+
+    static void outage(ServletWebServerApplicationContext app,EnrollmentWorkflowIntegrationTest fixture,
+            org.springframework.test.web.servlet.MockMvc mvc,ObjectMapper json) throws Exception {
+        var ops=app.getBean(com.pki.ca.ops.Operations.class);
+        var db=app.getBean(org.springframework.jdbc.core.JdbcTemplate.class);
+        var token=app.getBean(com.pki.ca.crypto.Pkcs11HsmAdapter.class);
+        var publication=app.getBean(StatusService.class);
+        ops.refresh();
+        assertEquals(true,ops.snapshot().get("ready"));
+        assertEquals(2,db.queryForObject("select count(*) from certificates",Integer.class));
+        evidence("issuance ready, two leaves issued, revoked successor pending publication");
+        var csr=fixture.createCsrPem(2048,"CN=outage.internal.corp","outage.internal.corp");
+        var result=mvc.perform(post("/api/v1/enrollment/requests").header("Authorization","Bearer "+fixture.tokenEndEntityA)
+            .contentType("application/json").content(json.writeValueAsString(new EnrollmentSubmissionRequest("TLS_SERVER",30,csr))))
+            .andExpect(status().isCreated()).andReturn();
+        long id=json.readTree(result.getResponse().getContentAsString()).get("requestId").asLong();
+        mvc.perform(post("/api/v1/ra/requests/"+id+"/approve").header("Authorization","Bearer "+fixture.tokenRaOperator1)
+            .contentType("application/json").content("{\"comments\":\"Identity verified\",\"comment\":\"Identity verified\"}"))
+            .andExpect(status().isOk());
+        token.logout();
+        try {
+            ops.refresh();
+            assertEquals(false,ops.snapshot().get("ready"));
+            mvc.perform(post("/api/v1/ca/requests/"+id+"/issue").header("Authorization","Bearer "+fixture.tokenRaOperator1))
+                .andExpect(status().isServiceUnavailable());
+            assertEquals(2,db.queryForObject("select count(*) from certificates",Integer.class));
+            assertThrows(Exception.class,()->publication.generate("exercise"));
+            ops.refresh();
+            var alert=db.queryForObject("select id from ops_alert where active_source='HSM_UNAVAILABLE'",Long.class);
+            String route="/api/v1/operations/alerts/"+alert+"/acknowledge";
+            mvc.perform(post(route).header("Authorization","Bearer "+fixture.tokenEndEntityA)).andExpect(status().isForbidden());
+            mvc.perform(post(route).header("Authorization","Bearer "+fixture.tokenSecurityOfficer)).andExpect(status().isOk());
+            ops.refresh();
+            assertEquals("ACKNOWLEDGED",db.queryForObject("select state from ops_alert where id=?",String.class,alert));
+            assertEquals(1,db.queryForObject("select count(*) from ops_alert where source='HSM_UNAVAILABLE'",Integer.class));
+            for(var condition:List.of("CRL_STALE","CRL_PUBLICATION","OCSP_FAILURE"))
+                assertEquals(1,db.queryForObject("select count(*) from ops_alert where active_source=?",Integer.class,condition));
+            evidence("token logged out, ready=false, issue HTTP 503, no new leaf, CRL failure, stale CRL, OCSP unavailable, forbidden ack 403, officer ack retained");
+        } finally { token.initialize(); }
+        ops.refresh();
+        assertEquals(true,ops.snapshot().get("ready"));
+        assertEquals("RESOLVED",db.queryForObject("select state from ops_alert where source='HSM_UNAVAILABLE'",String.class));
+        evidence("same token authenticated, readiness restored, HSM alert resolved");
+    }
+
+    static void auditExercise(ServletWebServerApplicationContext app,Path dir) throws Exception {
+        var db=app.getBean(org.springframework.jdbc.core.JdbcTemplate.class);
+        var folder=Files.createTempDirectory("independent-seals-");
+        var key=new byte[32];
+        new SecureRandom().nextBytes(key);
+        var keyFile=Files.write(dir.resolve("audit.key"),key);
+        var store=new com.pki.ca.ops.AuditCustody(db,folder,"drill",key,1,java.time.Duration.ofDays(1));
+        var seal=store.seal(0);
+        var file=folder.resolve("drill-1.seal");
+        try {
+            var env=app.getEnvironment();
+            env.getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource("drill",Map.of(
+                "PKI_AUDIT_DIR",folder.toString(),"PKI_SYSTEM_ID","drill","PKI_AUDIT_KEY_FILE",keyFile.toString(),"PKI_AUDIT_MIN_SEQUENCE","1")));
+            var saved=Files.readString(file);
+            Files.writeString(file,saved+"!");
+            var ops=app.getBean(com.pki.ca.ops.Operations.class);
+            ops.refresh();
+            assertEquals("FAILED",ops.snapshot().get("audit"));
+            assertEquals(false,ops.snapshot().get("ready"));
+            assertThrows(IllegalStateException.class,()->app.getBean(StatusService.class).generate("drill"));
+            Files.writeString(file,saved);
+            assertEquals(seal.digest(),store.verify().digest());
+            ops.refresh();
+            assertEquals(true,ops.snapshot().get("ready"));
+            evidence("independent seal modified, readiness and CRL signing blocked, original authenticated seal restored, ready=true");
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(folder);
         }
     }
 

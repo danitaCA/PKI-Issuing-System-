@@ -15,6 +15,8 @@ spring:
     locations: classpath:db/migration
 
 app:
+  ops:
+    initial-ms: 3600000
   security:
     jwt:
       secret: TestSecretKeyForUnitAndIntegrationTestsOnlyMustBe32BytesOrLonger!

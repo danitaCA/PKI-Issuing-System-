@@ -47,6 +47,7 @@ public class JwtTokenProvider {
 
         return Jwts.builder()
                 .subject(userPrincipal.getUsername())
+                .claim("sessionEpoch", userPrincipal.getSessionEpoch())
                 .claim("userId", userPrincipal.getId())
                 .claim("email", userPrincipal.getEmail())
                 .claim("fullName", userPrincipal.getFullName())
@@ -101,6 +102,12 @@ public class JwtTokenProvider {
                 .parseSignedClaims(token)
                 .getPayload();
         return claims.get("roles", List.class);
+    }
+
+    public boolean current(String token,UserPrincipal user) {
+        var claims=Jwts.parser().verifyWith(key).requireIssuer(issuer).build().parseSignedClaims(token).getPayload();
+        return user.getId().equals(claims.get("userId",Long.class))
+            && Long.valueOf(user.getSessionEpoch()).equals(claims.get("sessionEpoch",Long.class));
     }
 
     public long getExpirationMs() {

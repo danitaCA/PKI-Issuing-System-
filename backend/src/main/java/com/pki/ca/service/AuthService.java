@@ -166,6 +166,7 @@ public class AuthService {
         if (userToken.isRevoked()) {
             logger.error("AUDIT [TOKEN_REPLAY_DETECTED]: Revoked refresh token reused for user '{}'. Revoking all active tokens for account!",
                     user.getUsername());
+            user.invalidateSessions();
             userTokenRepository.revokeAllTokensForUser(user);
             throw new BadRequestException("Compromised or already rotated refresh token presented. All active sessions have been terminated.", "PKI-40023");
         }
@@ -205,6 +206,7 @@ public class AuthService {
         if (principal != null) {
             User user = userRepository.findById(principal.getId()).orElse(null);
             if (user != null) {
+                user.invalidateSessions();
                 userTokenRepository.revokeAllTokensForUser(user);
                 logger.info("AUDIT [LOGOUT]: User '{}' logged out. All refresh tokens revoked.", user.getUsername());
             }

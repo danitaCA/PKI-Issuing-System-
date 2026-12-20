@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1/admin/users")
-@PreAuthorize("hasRole('CA_ADMIN')")
+@PreAuthorize("hasRole('CA_ADMIN') and !hasRole('AUDITOR')")
 @SecurityRequirement(name = "BearerAuth")
 @Tag(name = "User Administration", description = "CA Administrator endpoints for account and role provisioning")
 public class AdminUserController {

@@ -17,7 +17,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public final class RecoveryVault {
     private static final int LIMIT=64*1024*1024;
     private static final SecureRandom RNG=new SecureRandom();
-    private static final String FORMAT="PKI-1/mysql8/flyway8/softhsm2/";
+    private static final String FORMAT="PKI-2/mysql8/flyway9/softhsm2/";
     private static void check(boolean ok) {
         if(!ok) throw new IllegalStateException("Recovery rejected. Keep system isolated.");
     }
@@ -92,14 +92,14 @@ public final class RecoveryVault {
         var args=new ArrayList<String>();
         args.add(Path.of(System.getenv("PKI_MYSQL_BIN"),dump?"mysqldump.exe":"mysql.exe").toString());
         args.addAll(List.of("--no-defaults","--host=127.0.0.1","--port="+Integer.parseInt(System.getenv("PKI_MYSQL_PORT")),
-            "--user="+System.getenv("PKI_MYSQL_USER"),"--default-character-set=utf8mb4"));
+            "--user="+System.getenv("PKI_RECOVERY_USER"),"--default-character-set=utf8mb4"));
         if(dump) args.addAll(List.of("--single-transaction","--skip-lock-tables","--no-tablespaces",
             "--set-gtid-purged=OFF","--skip-add-drop-table","--hex-blob","--skip-comments","--order-by-primary",
             "--skip-add-locks","--skip-dump-date","--column-statistics=0"));
         else args.add("--binary-mode");
         args.add(schema);
         var pb=new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.DISCARD);
-        pb.environment().put("MYSQL_PWD",System.getenv("PKI_MYSQL_PASSWORD"));
+        pb.environment().put("MYSQL_PWD",System.getenv("PKI_RECOVERY_PASSWORD"));
         pb.environment().remove("PHASE6_PIN");
         pb.environment().remove("RECOVERY_PIN");
         var process=pb.start();
@@ -149,11 +149,11 @@ public final class RecoveryVault {
 
     private static void reconcile(JdbcTemplate db) {
         for(String sql:List.of(
-            "select count(*) from flyway_schema_history where success=1 and version='8'",
+            "select count(*) from flyway_schema_history where success=1 and version='9'",
             "select count(*) from ca_authorities where status='ACTIVE'"))
             check(db.queryForObject(sql,Integer.class)==1);
         for(String sql:List.of(
-            "select count(*) from flyway_schema_history where success=0 or cast(version as unsigned)>8",
+            "select count(*) from flyway_schema_history where success=0 or cast(version as unsigned)>9",
             "select count(*) from system_configurations where config_key not in ('auth.max_failed_attempts','auth.lockout_duration_minutes','auth.jwt_expiration_minutes','auth.refresh_token_expiration_hours','system.environment_name')",
             "select count(*)-count(distinct serial_number) from certificates",
             "select count(*) from crl_records r left join crl_sequences s on s.ca_id=r.ca_id where s.ca_id is null",
@@ -202,20 +202,57 @@ public final class RecoveryVault {
     }
 
     private static void audit(JdbcTemplate db,String event,String checkpoint) {
+        check(checkpoint.matches("[a-f0-9-]{36}"));
+        System.err.println("{\"utc\":\""+java.time.Instant.now()+"\",\"severity\":\"INFO\",\"event\":\""+event+
+            "\",\"workflow\":\""+checkpoint+"\"}");
         ExpirationService.audit(db,event,System.getProperty("user.name"),"checkpoint",checkpoint,
             java.time.LocalDateTime.now(java.time.ZoneOffset.UTC));
+    }
+
+    static Path managed(Path root,String input) throws Exception {
+        Path p=Path.of(input);
+        check(p.isAbsolute() && p.normalize().equals(p) && p.getParent()!=null && p.getParent().toRealPath().equals(root)
+            && !Files.isSymbolicLink(p) && (!Files.exists(p) || p.toRealPath().getParent().equals(root)));
+        return p;
+    }
+
+    static int retention(int days) {
+        check(days>=35 && days<=3650);
+        return days;
+    }
+
+    private static void custody(JdbcTemplate db) throws Exception {
+        if(db.queryForObject("select required_seq from ops_custody where id=1",Long.class)>0
+                || System.getenv("PKI_AUDIT_DIR")!=null || Boolean.parseBoolean(System.getenv("APP_OPS_AUDIT_REQUIRED")))
+            com.pki.ca.ops.AuditCustody.from(db,System::getenv).verify();
+    }
+
+    private static String digestFile(Path file) throws Exception {
+        check(Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS) && Files.size(file)<=LIMIT+4096);
+        return hash(Files.readAllBytes(file));
+    }
+
+    private static void verifyPair(Path data,Path keys,byte[] dk,byte[] tk,String witness) throws Exception {
+        try(var database=open(data,"db",dk,witness);var token=open(keys,"token",tk,witness)) {
+            check(database.readUTF().equals("database.sql") && read(database).length>0 && database.available()==0);
+            check(token.available()>0);
+            while(token.available()>0) { token.readUTF(); read(token); }
+        }
     }
 
     public static void main(String[] args) throws Exception {
         check(args.length>=5);
         String mode=args[0],schema=args[1];
         check(schema.matches("[a-zA-Z][a-zA-Z0-9_]{1,62}"));
-        Path vault=Path.of(args[2]).toRealPath(),store=Path.of(args[3]).toAbsolutePath().normalize();
+        var root=Path.of(System.getProperty("pki.recovery.root",System.getenv("PKI_RECOVERY_ROOT"))).toRealPath();
+        Path vault=managed(root,args[2]),store=managed(root,args[3]);
+        check(Files.isDirectory(vault));
+        int days=retention(Integer.parseInt(System.getenv().getOrDefault("PKI_RETENTION_DAYS","35")));
         check(!store.startsWith(vault) && !vault.startsWith(store));
         Path data=vault.resolve("database.gcm"),keys=vault.resolve("token.gcm");
-        String user=Objects.requireNonNull(System.getenv("PKI_MYSQL_USER"));
+        String user=Objects.requireNonNull(System.getenv("PKI_RECOVERY_USER"));
         var url="jdbc:mysql://127.0.0.1:"+Integer.parseInt(System.getenv("PKI_MYSQL_PORT"))+"/"+schema+"?serverTimezone=UTC";
-        try(var con=DriverManager.getConnection(url,user,System.getenv("PKI_MYSQL_PASSWORD"))) {
+        try(var con=DriverManager.getConnection(url,user,System.getenv("PKI_RECOVERY_PASSWORD"))) {
             var db=new JdbcTemplate(new SingleConnectionDataSource(con,true));
             if(mode.equals("release")) {
                 check(args.length==6 && args[5].matches("[A-Fa-f0-9]{64}"));
@@ -223,22 +260,44 @@ public final class RecoveryVault {
                 check(args[4].equals(checkpoint+"/"+digest(con)));
                 check(checkpoint.equals(db.queryForObject("select checkpoint_id from ca_control where restricted=1 and id=1",String.class)));
                 reconcile(db);
+                custody(db);
                 verifyKeys(db,new Pkcs11HsmAdapter(System.getenv("RECOVERY_LIBRARY"),
                     Integer.parseInt(System.getenv("RECOVERY_SLOT")),System.getenv("RECOVERY_PIN"),"Recovery"),args[5]);
                 con.setAutoCommit(false);
                 audit(db,"RESTORE_VERIFIED",checkpoint);
+                check(db.update("update ops_backup set result='RESTORED' where id=? and result='STARTED'",checkpoint)==1);
+                db.update("insert into ops_exercise(snapshot_id,completed_at,outcome,operator_id) values(?,utc_timestamp(),'VERIFIED',?)",
+                    checkpoint,System.getProperty("user.name"));
                 check(db.update("update ca_control set restricted=0,restored_at=utc_timestamp() where id=1 and restricted=1")==1);
                 con.commit();
                 return;
             }
             check(args.length>=6);
-            var dk=Files.readAllBytes(Path.of(args[4]));
-            var tk=Files.readAllBytes(Path.of(args[5]));
+            var dk=Files.readAllBytes(managed(root,args[4]));
+            var tk=Files.readAllBytes(managed(root,args[5]));
             check(!MessageDigest.isEqual(dk,tk) && dk.length==32 && tk.length==32);
+            if(mode.equals("verify")) {
+                check(args.length==7 && args[6].matches("[a-f0-9-]{36}/[a-f0-9]{64}"));
+                String id=args[6].split("/")[0];
+                try {
+                    verifyPair(data,keys,dk,tk,args[6]);
+                    check(db.update("update ops_backup set result='VERIFIED',verified_at=utc_timestamp() where id=? and data_digest=? and token_digest=?",
+                        id,digestFile(data),digestFile(keys))==1);
+                    audit(db,"BACKUP_VERIFIED",id);
+                } catch(Exception failure) {
+                    db.update("update ops_backup set result='INVALID' where id=?",id);
+                    audit(db,"BACKUP_INTEGRITY_FAILED",id);
+                    throw failure;
+                }
+                return;
+            }
             if(mode.equals("backup")) {
                 check(!Files.exists(data) && !Files.exists(keys));
                 reconcile(db);
+                custody(db);
                 String id=UUID.randomUUID().toString();
+                db.update("insert into ops_backup(id,started_at,retain_until,result) values(?,utc_timestamp(),timestampadd(day,?,utc_timestamp()),'STARTED')",id,days);
+                try {
                 check(db.update("update ca_control set restricted=1,checkpoint_id=?,backup_time=utc_timestamp() where id=1 and restricted=0",id)==1);
                 audit(db,"BACKUP_STARTED",id);
                 String witness=id+"/"+digest(con);
@@ -246,14 +305,23 @@ public final class RecoveryVault {
                 check(witness.equals(id+"/"+digest(con)));
                 Files.write(data,envelope("db",archive(witness,null,sql),dk,true),StandardOpenOption.CREATE_NEW);
                 Files.write(keys,envelope("token",archive(witness,store,null),tk,true),StandardOpenOption.CREATE_NEW);
+                verifyPair(data,keys,dk,tk,witness);
+                db.update("update ops_backup set result='VERIFIED',verified_at=utc_timestamp(),data_digest=?,token_digest=? where id=?",
+                    digestFile(data),digestFile(keys),id);
                 audit(db,"BACKUP_CREATED",id);
                 check(db.update("update ca_control set restricted=0 where id=1 and restricted=1")==1);
                 System.out.println(witness);
+                } catch(Exception failure) {
+                    db.update("update ops_backup set result='FAILED' where id=?",id);
+                    throw failure;
+                }
                 return;
             }
             check(mode.equals("restore") && args.length==7 && !Files.exists(store));
             check(db.queryForObject("select count(*) from information_schema.tables where table_schema=database()",Integer.class)==0);
             String id=args[6].split("/",-1)[0];
+            digestFile(data);
+            digestFile(keys);
             var database=open(data,"db",dk,args[6]);
             check(database.readUTF().equals("database.sql"));
             var sql=read(database);
@@ -262,7 +330,10 @@ public final class RecoveryVault {
             check(token.available()>0);
             Files.createDirectory(store);
             while(token.available()>0) {
-                Path path=store.resolve(token.readUTF()).normalize();
+                String name=token.readUTF();
+                check(name.matches("[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*") &&
+                    !Arrays.asList(name.split("/")).contains(".."));
+                Path path=store.resolve(name).normalize();
                 check(path.startsWith(store) && !path.equals(store));
                 Files.createDirectories(path.getParent());
                 Files.write(path,read(token),StandardOpenOption.CREATE_NEW);

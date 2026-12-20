@@ -60,6 +60,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
+                .headers(h -> h.contentSecurityPolicy(c -> c.policyDirectives("default-src 'none'; frame-ancestors 'none'; base-uri 'none'")))
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -71,7 +72,10 @@ public class SecurityConfig {
                         // Public authentication endpoints
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register").permitAll()
                         // Public health & actuator probes
-                        .requestMatchers("/api/v1/system/health", "/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.GET,"/api/v1/system/health","/actuator/health/liveness","/actuator/health/readiness").permitAll()
+                        .requestMatchers("/actuator/**").denyAll()
+                        .requestMatchers(HttpMethod.GET,"/api/v1/operations/metrics").hasAnyRole("CA_ADMIN","SECURITY_OFFICER","AUDITOR","METRICS")
+                        .requestMatchers("/api/v1/operations/**").hasAnyRole("CA_ADMIN","SECURITY_OFFICER","AUDITOR")
                         // OpenAPI / Swagger Documentation
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/api-docs/**").permitAll()
                         // Public CA certificate and chain downloads
