@@ -100,6 +100,15 @@ class EnrollmentWorkflowIntegrationTest {
     @BeforeEach
     void setUp() {
         enrollmentRepository.deleteAll();
+        prepareUsers();
+    }
+
+    String ceremonyAdmin() {
+        var role=roleRepository.findByName(RoleName.ROLE_CA_ADMIN).orElseThrow();
+        return tokenProvider.generateAccessToken(UserPrincipal.create(getOrCreateUser("ceremony_admin","ceremony@pki.test",Set.of(role,roleRepository.findByName(RoleName.ROLE_SECURITY_OFFICER).orElseThrow()))));
+    }
+
+    void prepareUsers() {
 
         ensureBaselineProfiles();
 

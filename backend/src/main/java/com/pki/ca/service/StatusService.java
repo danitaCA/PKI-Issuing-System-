@@ -59,24 +59,30 @@ public class StatusService {
     }
 
     private void lock(CaAuthority ca) {
-        db.queryForObject("select id from ca_authorities where id=? and status='ACTIVE' for update",
+        db.queryForObject("select id from ca_authorities where id=? and status in ('ACTIVE','RETIRING') for update",
             Long.class,ca.getId());
     }
 
     @Transactional(isolation=Isolation.READ_COMMITTED,rollbackFor=Exception.class)
     public long generate(String actor) throws Exception {
-        return publish(actor,false);
+        return publish(actor,false,authorities.getActiveCa());
     }
 
     @Transactional(isolation=Isolation.READ_COMMITTED,rollbackFor=Exception.class)
     public long publishIfDue() throws Exception {
-        return publish("scheduler",true);
+        return publish("scheduler",true,authorities.getActiveCa());
     }
 
-    private long publish(String actor, boolean automatic) throws Exception {
-        var ca = authorities.getActiveCa();
+    @Transactional(isolation=Isolation.READ_COMMITTED,rollbackFor=Exception.class)
+    public long refreshIssuer(long id) throws Exception {
+        return publish("scheduler",true,authorities.byId(id));
+    }
+
+    private long publish(String actor, boolean automatic,CaAuthority ca) throws Exception {
         lock(ca);
         var time = now();
+        if (ca.getStatus()==com.pki.ca.enums.CaStatus.RETIRING &&
+            db.queryForObject("select count(*) from certificates where ca_id=? and not_after>=?",Integer.class,ca.getId(),time)==0) return 0;
         long seconds = lifetime == 0 ? ca.getCrlValidityHours()*3600L : lifetime;
         if (backdate<0 || backdate>300 || refresh<1 || seconds<=refresh)
             throw new IllegalStateException("Invalid CRL timing policy");
@@ -137,8 +143,14 @@ public class StatusService {
     }
 
     @Transactional(readOnly=true)
-    public byte[] current() {
-        var ca = authorities.getActiveCa();
+    public byte[] current() { return currentFor(authorities.legacy()); }
+
+    @Transactional(readOnly=true)
+    public byte[] current(long id) { return currentFor(authorities.byId(id)); }
+
+    private byte[] currentFor(CaAuthority ca) {
+        if(db.queryForObject("select count(*) from ca_authorities where id=? and status in ('ACTIVE','RETIRING')",Integer.class,ca.getId())!=1)
+            throw new IllegalStateException("Unavailable issuer");
         var time = now();
         record Artifact(long number,byte[] der) {}
         var artifacts = db.query("""
@@ -191,7 +203,17 @@ public class StatusService {
         } catch (Exception invalid) {
             return error(OCSPRespBuilder.MALFORMED_REQUEST);
         }
-        var ca = authorities.getActiveCa();
+        CaAuthority match=null;
+        var digests=new JcaDigestCalculatorProviderBuilder().build();
+        for(var candidate:authorities.servingIssuers()) {
+            if(id.matchesIssuer(new JcaX509CertificateHolder(LeafIdentity.parse(candidate.getCertificatePem())),digests)) {
+                if(match!=null) return error(OCSPRespBuilder.UNAUTHORIZED);
+                match=candidate;
+            }
+        }
+        if(match==null) return error(OCSPRespBuilder.UNAUTHORIZED);
+        final var ca=match;
+        lock(ca);
         var time = now();
         var next = time.plusMinutes(5);
         var cert = issuer(ca,0,next);

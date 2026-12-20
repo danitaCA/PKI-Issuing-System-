@@ -121,8 +121,8 @@ public class CertificateBuilderService {
             if (!origin.isBlank()) {
                 String base = IssuerPolicy.origin(origin)+"/api/v1/";
                 var ocsp = new GeneralName(GeneralName.uniformResourceIdentifier,base+"ocsp");
-                var issuerUri = new GeneralName(GeneralName.uniformResourceIdentifier,base+"ca/issuer.der");
-                var distribution = new GeneralName(GeneralName.uniformResourceIdentifier,base+"crl/current");
+                var issuerUri = new GeneralName(GeneralName.uniformResourceIdentifier,base+(ca.getPredecessorId()==null?"ca/":"issuers/"+ca.getId()+"/")+"issuer.der");
+                var distribution = new GeneralName(GeneralName.uniformResourceIdentifier,base+(ca.getPredecessorId()==null?"":"issuers/"+ca.getId()+"/")+"crl/current");
                 certBuilder.addExtension(Extension.authorityInfoAccess,false,
                     new AuthorityInformationAccess(new AccessDescription[]{
                         new AccessDescription(AccessDescription.id_ad_ocsp,ocsp),

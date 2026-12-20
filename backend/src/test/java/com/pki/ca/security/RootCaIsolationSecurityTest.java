@@ -57,7 +57,7 @@ import static org.mockito.Mockito.*;
  * 2. The online system functions via a genuine 2-step offline root signing ceremony:
  *    a) Online CA generates on-token key pair and exports PKCS#10 CSR (initCaKey).
  *    b) Air-gapped / offline process signs the intermediate certificate using the offline Root key.
- *    c) Online CA imports and cryptographically verifies the intermediate certificate and chain (importSignedCert).
+ *    c) Online CA imports and cryptographically verifies the intermediate certificate and chain (stage).
  * 3. Any attempt to import an intermediate certificate with spoofed root signature or key mismatch is rejected.
  */
 @ExtendWith(MockitoExtension.class)
@@ -118,6 +118,7 @@ class RootCaIsolationSecurityTest {
         // Verify state in repository: Issuer and certs are PENDING
         CaAuthority initializedCa = savedHolder.get();
         assertThat(initializedCa.getStatus()).isEqualTo(CaStatus.INITIALIZING);
+        initializedCa.setStatus(CaStatus.PENDING_ROOT_SIGNATURE);
         assertThat(initializedCa.getIssuerDn()).isEqualTo("PENDING_ROOT_SIGNATURE");
         assertThat(initializedCa.getCertificatePem()).isEqualTo("PENDING");
 
@@ -195,18 +196,18 @@ class RootCaIsolationSecurityTest {
         when(caAuthorityRepository.findById(10L)).thenReturn(Optional.of(initializedCa));
 
         org.springframework.test.util.ReflectionTestUtils.setField(caAuthorityService,"rootPin","00".repeat(32));
-        assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq)).isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> caAuthorityService.stage(importReq)).isInstanceOf(BadRequestException.class);
         org.springframework.test.util.ReflectionTestUtils.setField(caAuthorityService,"rootPin",
                 java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(rootCert.getEncoded())));
         for (String invalidPem : invalidCertificates) {
             importReq.setCertificatePem(invalidPem);
-            assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq)).isInstanceOf(BadRequestException.class);
+            assertThatThrownBy(() -> caAuthorityService.stage(importReq)).isInstanceOf(BadRequestException.class);
         }
         importReq.setCertificatePem(certificateBuilderService.convertToPem(subCert));
-        CaResponse caResp = caAuthorityService.importSignedCert(importReq);
+        CaResponse caResp = caAuthorityService.stage(importReq);
 
         assertThat(caResp).isNotNull();
-        assertThat(caResp.getStatus()).isEqualTo("ACTIVE");
+        assertThat(caResp.getStatus()).isEqualTo("PENDING_ACTIVATION");
         assertThat(caResp.getSubjectDn()).contains("CN=Enterprise Issuing CA 01");
         assertThat(caResp.getIssuerDn()).contains("CN=Acme Offline Root CA");
         assertThat(initializedCa.getChainPem()).contains(subCertPem.trim());
@@ -220,7 +221,7 @@ class RootCaIsolationSecurityTest {
         initializedCa.setId(10L);
         initializedCa.setCaName("Enterprise Issuing CA 01");
         initializedCa.setHsmKeyAlias("original-hsm-key");
-        initializedCa.setStatus(CaStatus.INITIALIZING);
+        initializedCa.setStatus(CaStatus.PENDING_ROOT_SIGNATURE);
 
         // Generate key on token
         cryptoProvider.generateKeyPairOnToken("original-hsm-key", "RSA", 2048);
@@ -254,7 +255,7 @@ class RootCaIsolationSecurityTest {
 
         when(caAuthorityRepository.findById(10L)).thenReturn(Optional.of(initializedCa));
 
-        assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq))
+        assertThatThrownBy(() -> caAuthorityService.stage(importReq))
                 .isInstanceOf(BadRequestException.class)
                 .satisfies(ex -> {
                     BadRequestException bex = (BadRequestException) ex;
@@ -270,7 +271,7 @@ class RootCaIsolationSecurityTest {
         initializedCa.setId(10L);
         initializedCa.setCaName("Enterprise Issuing CA 01");
         initializedCa.setHsmKeyAlias("leaf-mismatch-key");
-        initializedCa.setStatus(CaStatus.INITIALIZING);
+        initializedCa.setStatus(CaStatus.PENDING_ROOT_SIGNATURE);
 
         KeyPair kp = cryptoProvider.generateKeyPairOnToken("leaf-mismatch-key", "RSA", 2048);
 
@@ -299,7 +300,7 @@ class RootCaIsolationSecurityTest {
 
         when(caAuthorityRepository.findById(10L)).thenReturn(Optional.of(initializedCa));
 
-        assertThatThrownBy(() -> caAuthorityService.importSignedCert(importReq))
+        assertThatThrownBy(() -> caAuthorityService.stage(importReq))
                 .isInstanceOf(BadRequestException.class)
                 .satisfies(ex -> {
                     BadRequestException bex = (BadRequestException) ex;

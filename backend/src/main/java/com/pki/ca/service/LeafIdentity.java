@@ -15,7 +15,7 @@ import java.util.Objects;
 public final class LeafIdentity {
     private LeafIdentity() {}
 
-    static X509Certificate parse(String pem) throws Exception {
+    public static X509Certificate parse(String pem) throws Exception {
         return (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(
             new ByteArrayInputStream(pem.getBytes(StandardCharsets.US_ASCII)));
     }

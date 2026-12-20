@@ -6,6 +6,8 @@ $work = Join-Path $env:TEMP ("pki51-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
 $data = Join-Path $work 'data'
 $init = Join-Path $work 'start.sql'
+$env:PKI_MYSQL_BIN = $Bin
+$env:PKI_MYSQL_USER = 'pki_test'
 $env:PKI_MYSQL_PORT = "$Port"
 $env:PKI_MYSQL_PASSWORD = [guid]::NewGuid().ToString('N') + 'Aa1!'
 $rootPassword = [guid]::NewGuid().ToString('N') + 'Aa1!'
@@ -24,6 +26,10 @@ CREATE USER 'pki_test'@'127.0.0.1' IDENTIFIED BY '$env:PKI_MYSQL_PASSWORD';
 CREATE DATABASE pki_clean;
 CREATE DATABASE pki_upgrade;
 CREATE DATABASE pki_live;
+CREATE DATABASE pki_roll;
+CREATE DATABASE pki_restore;
+GRANT ALL ON pki_roll.* TO 'pki_test'@'127.0.0.1';
+GRANT ALL ON pki_restore.* TO 'pki_test'@'127.0.0.1';
 GRANT ALL ON pki_live.* TO 'pki_test'@'127.0.0.1';
 CREATE DATABASE pki_workflow;
 GRANT ALL ON pki_clean.* TO 'pki_test'@'127.0.0.1';

@@ -8,6 +8,9 @@ import java.util.Objects;
 @Entity
 @Table(name = "ca_authorities")
 public class CaAuthority {
+    @jakarta.persistence.Column(name="predecessor_id",insertable=false,updatable=false)
+    private Long predecessorId;
+    public Long getPredecessorId() { return predecessorId; }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -66,7 +69,7 @@ public class CaAuthority {
     @PrePersist
     public void prePersist() {
         if (createdAt == null) {
-            createdAt = LocalDateTime.now();
+            createdAt = LocalDateTime.now(java.time.ZoneOffset.UTC);
         }
     }
 

@@ -51,6 +51,36 @@ public class CaAuthorityService {
 
     private static final Logger log = LoggerFactory.getLogger(CaAuthorityService.class);
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.jdbc.core.JdbcTemplate db;
+    @org.springframework.beans.factory.annotation.Value("${app.ca.cryptoperiod-days:1825}")
+    private int periodDays=1825;
+
+    public java.util.List<CaAuthority> servingIssuers() {
+        return caAuthorityRepository.findAllByStatusIn(java.util.List.of(CaStatus.ACTIVE,CaStatus.RETIRING));
+    }
+
+    public CaAuthority byId(long id) {
+        return caAuthorityRepository.findById(id).orElseThrow(()->new ResourceNotFoundException("Unknown issuer"));
+    }
+
+    public CaAuthority legacy() {
+        Long id=db.queryForObject("select legacy_id from ca_control where id=1",Long.class);
+        if(id==null) throw new ResourceNotFoundException("Legacy issuer unavailable");
+        return byId(id);
+    }
+
+    public void lockForIssuance(CaAuthority ca,long requestId) {
+        var status=db.queryForObject("select status from ca_authorities where id=? for update",String.class,ca.getId());
+        var now=LocalDateTime.now(ZoneOffset.UTC);
+        if (!"ACTIVE".equals(status) || !now.isBefore(ca.getCreatedAt().plusDays(periodDays))
+                || db.queryForObject("select count(*) from ca_control where id=1 and restricted=0 and request_cutoff<?",
+                    Integer.class,requestId)!=1)
+            throw new ConflictException("Issuer or request no longer eligible","PKI-40960");
+    }
+
+    public int cryptoperiodDays() { return periodDays; }
+
     private final CaAuthorityRepository caAuthorityRepository;
     private final CryptoProvider cryptoProvider;
     private final CertificateBuilderService certificateBuilderService;
@@ -101,6 +131,7 @@ public class CaAuthorityService {
      * Triggers on-token key generation inside the HSM and outputs a Subordinate CA PKCS#10 CSR.
      */
     @Transactional
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('CA_ADMIN') and !hasRole('AUDITOR')")
     public CaInitResponse initCaKey(CaInitRequest request) {
         log.info("Administrative initialization requested for CA '{}', alias: '{}', algorithm: '{}'",
                 request.getCaName(), request.getHsmKeyAlias(), request.getAlgorithm());
@@ -108,7 +139,7 @@ public class CaAuthorityService {
         if (caAuthorityRepository.findByCaName(request.getCaName()).isPresent()) {
             throw new ConflictException("CA with name '" + request.getCaName() + "' already exists.", "PKI-40901");
         }
-        if (caAuthorityRepository.findByHsmKeyAlias(request.getHsmKeyAlias()).isPresent()) {
+        if (cryptoProvider.keyExists(request.getHsmKeyAlias()) || caAuthorityRepository.findByHsmKeyAlias(request.getHsmKeyAlias()).isPresent()) {
             throw new ConflictException("CA with HSM key alias '" + request.getHsmKeyAlias() + "' already exists.", "PKI-40902");
         }
 
@@ -140,14 +171,14 @@ public class CaAuthorityService {
             ca.setCaName(request.getCaName());
             ca.setSubjectDn(request.getSubjectDn());
             ca.setIssuerDn("PENDING_ROOT_SIGNATURE");
-            ca.setSerialNumber("PENDING_INITIALIZATION");
+            ca.setSerialNumber("pending-"+java.util.UUID.randomUUID());
             ca.setHsmKeyAlias(request.getHsmKeyAlias());
             ca.setHsmSlotId(request.getHsmSlotId());
             ca.setAlgorithm(request.getAlgorithm());
             ca.setCertificatePem("PENDING");
             ca.setChainPem("PENDING");
-            ca.setNotBefore(LocalDateTime.now());
-            ca.setNotAfter(LocalDateTime.now().plusYears(10));
+            ca.setNotBefore(LocalDateTime.now(ZoneOffset.UTC));
+            ca.setNotAfter(LocalDateTime.now(ZoneOffset.UTC).plusYears(10));
             ca.setStatus(CaStatus.INITIALIZING);
             ca.setCrlValidityHours(72);
 
@@ -165,10 +196,11 @@ public class CaAuthorityService {
     }
 
     /**
-     * Imports the Root-signed intermediate certificate and activates the CA.
+     * Stage a signed subordinate. Only AuthorityLifecycle can authorize activation.
      */
     @Transactional
-    public CaResponse importSignedCert(CaImportCertRequest request) {
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('CA_ADMIN') and !hasRole('AUDITOR')")
+    public CaResponse stage(CaImportCertRequest request) {
         CaAuthority ca = caAuthorityRepository.findById(request.getCaId())
                 .orElseThrow(() -> new ResourceNotFoundException("CA authority not found with ID: " + request.getCaId()));
 
@@ -201,11 +233,10 @@ public class CaAuthorityService {
             if (!new org.bouncycastle.cert.jcajce.JcaX509CertificateHolder(subCert).getSubject()
                     .equals(new X500Name(ca.getSubjectDn())))
                 throw new BadRequestException("Unexpected issuing subject","PKI-40035");
-            if (ca.getStatus()!=CaStatus.INITIALIZING || caAuthorityRepository.findFirstByStatus(CaStatus.ACTIVE).isPresent())
+            if (ca.getStatus()!=CaStatus.PENDING_ROOT_SIGNATURE)
                 throw new BadRequestException("Issuer activation requires an isolated pending authority","PKI-40035");
 
-            if (cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter token)
-                token.bindIssuer(ca.getHsmKeyAlias(),subCert);
+
             // 4. Update CA Authority Record
             ca.setSubjectDn(subCert.getSubjectX500Principal().getName());
             ca.setIssuerDn(subCert.getIssuerX500Principal().getName());
@@ -214,11 +245,16 @@ public class CaAuthorityService {
             ca.setChainPem(ca.getCertificatePem() + "\n" + certificateBuilderService.convertToPem(rootCert).trim());
             ca.setNotBefore(LocalDateTime.ofInstant(subCert.getNotBefore().toInstant(), ZoneOffset.UTC));
             ca.setNotAfter(LocalDateTime.ofInstant(subCert.getNotAfter().toInstant(), ZoneOffset.UTC));
-            ca.setStatus(CaStatus.ACTIVE);
+            if (subCert.getSigAlgName().toUpperCase(java.util.Locale.ROOT).matches(".*(SHA1|MD5|MD2).*")
+                    || subCert.getNotAfter().after(rootCert.getNotAfter()))
+                throw new BadRequestException("Unsupported certificate policy","PKI-40035");
+            if (cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter token)
+                token.bindIssuer(ca.getHsmKeyAlias(),subCert);
+            ca.setStatus(CaStatus.PENDING_ACTIVATION);
 
             CaAuthority updated = caAuthorityRepository.save(ca);
 
-            log.info("AUDIT [CA_CERT_IMPORTED]: CA '{}' activated with Root-signed certificate. Serial: {}",
+            log.info("AUDIT [CA_CERT_IMPORTED]: CA '{}' validated with Root-signed certificate. Serial: {}",
                     updated.getCaName(), updated.getSerialNumber());
 
             return mapToResponse(updated);
@@ -238,6 +274,8 @@ public class CaAuthorityService {
     @Transactional
     public void ensureDefaultTestCaHierarchy() {
         Optional<CaAuthority> existing = caAuthorityRepository.findFirstByStatus(CaStatus.ACTIVE);
+        if (existing.isEmpty() && caAuthorityRepository.count()>0)
+            throw new IllegalStateException("Refusing to bootstrap over an existing CA history");
         String defaultAlias = cryptoProvider instanceof com.pki.ca.crypto.Pkcs11HsmAdapter
                 ? "pki-test-"+java.util.UUID.randomUUID() : "issuing-ca-key-01";
 
@@ -323,7 +361,8 @@ public class CaAuthorityService {
             ca.setStatus(CaStatus.ACTIVE);
             ca.setCrlValidityHours(72);
 
-            caAuthorityRepository.save(ca);
+            caAuthorityRepository.saveAndFlush(ca);
+            db.update("update ca_control set legacy_id=? where id=1 and legacy_id is null",ca.getId());
 
             log.info("AUDIT [CA_BOOTSTRAPPED]: Test hierarchy established. Active CA 'Enterprise Issuing CA 01' backed by token key '{}'",
                     defaultAlias);

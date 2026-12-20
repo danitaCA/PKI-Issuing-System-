@@ -144,13 +144,36 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
         return false;
     }
 
+    // SunPKCS11 enumerates private keys by certificate label. A non-CA marker
+    // keeps an unapproved key addressable across a restart, never a trust anchor.
+    public synchronized void bindPending(String alias) throws Exception {
+        if (keyStore.containsAlias(alias)) throw new KeyStoreException("Alias occupied");
+        var pub=getPublicKey(alias);
+        var subject=new org.bouncycastle.asn1.x500.X500Name("CN=Pending-"+alias);
+        var now=java.time.Instant.now();
+        var b=new org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder(subject,
+            new java.math.BigInteger(128,new java.security.SecureRandom()).setBit(0),
+            java.util.Date.from(now.minusSeconds(60)),java.util.Date.from(now.plusSeconds(3600)),
+            subject,pub);
+        b.addExtension(org.bouncycastle.asn1.x509.Extension.basicConstraints,true,
+            new org.bouncycastle.asn1.x509.BasicConstraints(false));
+        var holder=b.build(createContentSigner(alias,pub.getAlgorithm().equals("RSA")?"SHA256withRSA":"SHA256withECDSA"));
+        var cert=new org.bouncycastle.cert.jcajce.JcaX509CertificateConverter().getCertificate(holder);
+        cert.verify(pub);
+        keyStore.setKeyEntry(alias,getPrivateKey(alias),null,new Certificate[]{cert});
+    }
+
     /** Attach the public issuer certificate to an existing non-exportable token object. */
     public synchronized void bindIssuer(String alias, java.security.cert.X509Certificate issuer) throws Exception {
         if (!issuer.getPublicKey().equals(getPublicKey(alias)) || issuer.getBasicConstraints()!=0)
             throw new KeyStoreException("Issuer key mismatch");
         if (keyStore.containsAlias(alias)) {
-            if (!issuer.equals(keyStore.getCertificate(alias))) throw new KeyStoreException("Alias already bound");
-            return;
+            var old=(java.security.cert.X509Certificate)keyStore.getCertificate(alias);
+            if (issuer.equals(old)) return;
+            if (old.getBasicConstraints()!=-1 || !old.getPublicKey().equals(issuer.getPublicKey())
+                    || !old.getSubjectX500Principal().getName().equals("CN=Pending-"+alias))
+                throw new KeyStoreException("Alias already bound");
+            old.verify(old.getPublicKey());
         }
         var key=getPrivateKey(alias);
         if (key.getEncoded()!=null) throw new KeyStoreException("Unexpected exportable signing key");
@@ -200,6 +223,7 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
             initialize();
         }
 
+        if (keyExists(alias)) throw new HsmOperationException("Key reference already exists","PKI-50005");
         log.info("Generating asymmetric key pair on HSM token. Alias: '{}', Algorithm: '{}', KeySize: {}",
                 alias, algorithm, keySize);
 

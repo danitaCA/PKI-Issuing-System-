@@ -24,7 +24,10 @@ public class CaManagementController {
 
     private final CaAuthorityService caAuthorityService;
 
-    public CaManagementController(CaAuthorityService caAuthorityService) {
+    private final com.pki.ca.service.AuthorityLifecycle lifecycle;
+
+    public CaManagementController(CaAuthorityService caAuthorityService,com.pki.ca.service.AuthorityLifecycle lifecycle) {
+        this.lifecycle=lifecycle;
         this.caAuthorityService = caAuthorityService;
     }
 
@@ -36,7 +39,7 @@ public class CaManagementController {
 
     @GetMapping(value="/issuer.der",produces="application/pkix-cert")
     public byte[] issuerDer() throws Exception {
-        var pem=caAuthorityService.getCaCertificatePem();
+        var pem=caAuthorityService.legacy().getCertificatePem();
         return java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(
             new java.io.ByteArrayInputStream(pem.getBytes(java.nio.charset.StandardCharsets.US_ASCII))).getEncoded();
     }
@@ -68,16 +71,18 @@ public class CaManagementController {
     @PostMapping("/init")
     @PreAuthorize("hasRole('CA_ADMIN')")
     @Operation(summary = "Trigger on-token CA asymmetric key generation in HSM and output Subordinate CA CSR")
-    public ResponseEntity<CaInitResponse> initCaKey(@Valid @RequestBody CaInitRequest request) {
-        CaInitResponse response = caAuthorityService.initCaKey(request);
+    public ResponseEntity<CaInitResponse> initCaKey(@Valid @RequestBody CaInitRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal com.pki.ca.security.UserPrincipal actor) throws Exception {
+        CaInitResponse response = lifecycle.begin(request,actor);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
     @PostMapping("/import-cert")
     @PreAuthorize("hasRole('CA_ADMIN')")
-    @Operation(summary = "Import intermediate certificate signed by Root CA to activate the Issuing CA")
-    public ResponseEntity<CaResponse> importSignedCert(@Valid @RequestBody CaImportCertRequest request) {
-        CaResponse response = caAuthorityService.importSignedCert(request);
+    @Operation(summary = "Import intermediate certificate signed by Root CA for independent approval of the Issuing CA")
+    public ResponseEntity<CaResponse> importSignedCert(@Valid @RequestBody CaImportCertRequest request,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal com.pki.ca.security.UserPrincipal actor) throws Exception {
+        CaResponse response = lifecycle.stage(request,actor);
         return ResponseEntity.ok(response);
     }
 }

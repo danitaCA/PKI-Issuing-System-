@@ -69,7 +69,9 @@ public class LifecycleController {
         if (cert.getStatus() == CertificateStatus.REVOKED)
             return new Result(cert.getRevocationReason(),cert.getRevokedAt());
         var ca = cert.getCaAuthority();
-        db.queryForObject("select id from ca_authorities where id=? for update",Long.class,ca.getId());
+        String state=db.queryForObject("select status from ca_authorities where id=? for update",String.class,ca.getId());
+        if(!"ACTIVE".equals(state) && !"RETIRING".equals(state))
+            throw new ConflictException("Issuer unavailable for revocation","PKI-40960");
         LeafIdentity.verify(cert);
         var time = now();
         if (cert.getStatus() != CertificateStatus.ACTIVE || time.isAfter(cert.getNotAfter()))

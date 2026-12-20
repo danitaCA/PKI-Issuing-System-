@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import AuthorityPanel from '../components/AuthorityPanel.vue';
 import LifecyclePanel from '../components/LifecyclePanel.vue';
 import { apiClient } from '../api/client';
 import { useAuthStore } from '../stores/auth';
@@ -452,6 +453,7 @@ onMounted(() => {
 
     <!-- TAB 2: CA HIERARCHY & HSM ENCLAVE -->
     <div v-if="activeTab === 'ca_enclave' && !isEndEntityOnly" class="tab-content">
+      <AuthorityPanel v-if="manager || authStore.hasRole('ROLE_AUDITOR')" />
       <!-- Enclave Security Summary Banner -->
       <div class="card enclave-banner">
         <div class="enclave-icon-box">
@@ -460,9 +462,9 @@ onMounted(() => {
           </svg>
         </div>
         <div>
-          <h3 class="enclave-title">PKCS#11 Cryptographic Token Boundary Active</h3>
+          <h3 class="enclave-title">PKCS#11 signing configuration</h3>
           <p class="enclave-desc">
-            The Subordinate Issuing CA signs certificates using non-extractable asymmetric keys resident inside the configured SoftHSM token (<code class="code-pill">Slot 1: PkiIssuingCaTestToken</code>). 
+            The Subordinate Issuing CA signs certificates using non-extractable asymmetric keys resident inside the configured token when available.
             Private key bytes are never exported into application memory or relational database storage.
           </p>
           <div class="token-attributes mt-2">

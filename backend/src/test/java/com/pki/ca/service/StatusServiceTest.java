@@ -69,6 +69,8 @@ public class StatusServiceTest {
         ca.setHsmKeyAlias(alias);
         var authorities = mock(CaAuthorityService.class);
         when(authorities.getActiveCa()).thenReturn(ca);
+        when(authorities.legacy()).thenReturn(ca);
+        when(authorities.servingIssuers()).thenReturn(java.util.List.of(ca));
         service = new StatusService(db,authorities,crypto,builder,Clock.fixed(time,ZoneOffset.UTC));
     }
 

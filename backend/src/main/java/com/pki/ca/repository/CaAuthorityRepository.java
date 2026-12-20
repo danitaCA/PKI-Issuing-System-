@@ -10,6 +10,8 @@ import java.util.Optional;
 @Repository
 public interface CaAuthorityRepository extends JpaRepository<CaAuthority, Long> {
 
+    java.util.List<CaAuthority> findAllByStatusIn(java.util.Collection<CaStatus> states);
+
     Optional<CaAuthority> findFirstByStatus(CaStatus status);
 
     Optional<CaAuthority> findByCaName(String caName);

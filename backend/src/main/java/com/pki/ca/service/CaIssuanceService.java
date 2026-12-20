@@ -86,7 +86,7 @@ public class CaIssuanceService {
      * @param clientIp         Client network IP address for audit trail.
      * @return Full details of the newly issued certificate.
      */
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public CertificateResponse issueCertificate(Long requestId, UserPrincipal issuerPrincipal, String clientIp) {
         log.info("Certificate issuance requested for Request ID: {} by Operator: '{}' (id: {}) from IP: {}",
                 requestId, issuerPrincipal.getUsername(), issuerPrincipal.getId(), clientIp);
@@ -149,6 +149,7 @@ public class CaIssuanceService {
 
         // 7. CA Readiness & Token Key Availability Check
         CaAuthority ca = caAuthorityService.getActiveCa();
+        caAuthorityService.lockForIssuance(ca,requestId);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (now.isBefore(ca.getNotBefore()) || now.isAfter(ca.getNotAfter())) {
             throw new HsmOperationException("Active Issuing CA certificate is not currently valid (expired or not yet valid).", "PKI-50010");

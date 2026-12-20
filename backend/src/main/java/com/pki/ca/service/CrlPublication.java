@@ -32,7 +32,13 @@ public class CrlPublication {
     @Scheduled(fixedDelayString="${app.crl.poll-ms:15000}",initialDelayString="${app.crl.poll-ms:15000}")
     public void tick() {
         if (!enabled || clock.instant().isBefore(retry)) return;
-        try { run(null); }
+        try {
+            for(Long id:db.queryForList("select id from ca_authorities where status='RETIRING'",Long.class)) {
+                try { status.refreshIssuer(id); }
+                catch(Exception e) { record("CRL_FAILED","scheduler","FAILURE"); }
+            }
+            run(null);
+        }
         catch (Exception failure) {
             org.slf4j.LoggerFactory.getLogger(getClass()).warn("CRL publication unavailable. Retry after {}",retry);
         }

@@ -13,10 +13,8 @@ public class CaInitRequest {
     @NotBlank(message = "Algorithm is required (e.g. RSA-4096, RSA-2048, ECDSA-P256)")
     private String algorithm;
 
-    @NotBlank(message = "HSM slot ID is required")
     private String hsmSlotId;
 
-    @NotBlank(message = "HSM key alias is required")
     private String hsmKeyAlias;
 
     public CaInitRequest() {

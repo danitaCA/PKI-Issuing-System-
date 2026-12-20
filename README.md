@@ -1,5 +1,15 @@
 # PKI Issuing Certificate Authority System
 
+## Phase 6 · Issuer lifecycle and controlled recovery
+
+Start with the [implementation report](docs/phase-6/implementation-report.md), [state machine](docs/phase-6/ca-lifecycle-state-machine.md), [rollover ceremony](docs/phase-6/ca-rollover-ceremony.md) and [compromise checklist](docs/phase-6/ca-compromise-response.md). These supersede earlier single-issuer instructions. Back up before V8. Disable automatic bootstrap, configure the independent root SHA-256 fingerprint and preserve the original HTTPS publication origin.
+
+Use **Certificates → CA enclave** to inspect generations, initiate a CSR, stage a signed issuer and obtain independent officer approval. Import alone cannot activate a CA. Keep historical keys available for authorized status signing.
+
+Run `.\backend\verify-mysql.ps1` on the isolated Windows test host described below. The rollover exercise also requires the SoftHSM2 utility at C:/SoftHSM2/bin and the x64 library under C:/SoftHSM2/lib. It uses disposable token storage, separate MySQL schemas and an offline test signing process. For frontend checks run `npm run test:unit`, `npx vue-tsc --noEmit` and `npm run build` in frontend.
+
+Review the [backup design](docs/phase-6/backup-and-recovery-architecture.md) and [recovery runbook](docs/phase-6/disaster-recovery-runbook.md) before using the offline development recovery utility. Its release decision depends on an independently authenticated current checkpoint. Physical HSM recovery and production recovery objectives require separate validation.
+
 [![Phase 1 Status](https://img.shields.io/badge/Phase%201-Design%20Complete-success)](docs/phase-1/01-project-charter.md)
 [![Phase 2 Status](https://img.shields.io/badge/Phase%202-Auth%20%26%20RBAC%20Complete-success)](README.md#6-phase-2-quick-start--verification-guide)
 [![Phase 3 Status](https://img.shields.io/badge/Phase%203-RA%20Workflow%20%26%20CSR%20PoP%20Complete-success)](docs/phase-3/implementation-report.md)

@@ -63,8 +63,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(problem);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.pki.ca.security.AuthorityDenials denials;
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ProblemDetailResponse> handleAccessDenied(AccessDeniedException ex, HttpServletRequest request) {
+        denials.record(request);
         String detail = (ex.getMessage() != null && !ex.getMessage().isBlank() && !ex.getMessage().equalsIgnoreCase("Access Denied"))
                 ? ex.getMessage()
                 : "You do not possess the required authority or role to perform this operation.";

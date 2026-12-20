@@ -19,6 +19,8 @@ import java.util.Map;
 public class RestAccessDeniedHandler implements AccessDeniedHandler {
 
     private static final Logger logger = LoggerFactory.getLogger(RestAccessDeniedHandler.class);
+    @org.springframework.beans.factory.annotation.Autowired
+    private AuthorityDenials denials;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -27,6 +29,7 @@ public class RestAccessDeniedHandler implements AccessDeniedHandler {
             HttpServletResponse response,
             AccessDeniedException accessDeniedException) throws IOException {
 
+        denials.record(request);
         String principalName = (request.getUserPrincipal() != null) ? request.getUserPrincipal().getName() : "anonymous";
         logger.warn("AUDIT [ACCESS_DENIED]: User '{}' denied access to protected endpoint '{}': {}",
                 principalName, request.getRequestURI(), accessDeniedException.getMessage());

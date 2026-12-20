@@ -22,9 +22,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.junit.jupiter.api.Assertions.*;
 
 class LiveInteropTest {
-    private final Path dir=Path.of("target","interop").toAbsolutePath();
+    Path dir=Path.of("target","interop").toAbsolutePath();
     private final HttpClient client=HttpClient.newHttpClient();
-    private String base;
+    String base;
     private final String origin="https://issuer.example.org";
 
     private ServletWebServerApplicationContext start(boolean bootstrap) {
@@ -40,13 +40,13 @@ class LiveInteropTest {
         return app;
     }
 
-    private byte[] get(String route) throws Exception {
+    byte[] get(String route) throws Exception {
         var response=client.send(HttpRequest.newBuilder(URI.create(base+route)).GET().build(),HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(200,response.statusCode(),route);
         return response.body();
     }
 
-    private String openssl(int expected,String... args) throws Exception {
+    String openssl(int expected,String... args) throws Exception {
         var command=new ArrayList<String>();
         command.add(System.getenv().getOrDefault("PKI_OPENSSL",File.separatorChar=='\\' ?
                 "C:/Program Files/Git/usr/bin/openssl.exe":"openssl"));

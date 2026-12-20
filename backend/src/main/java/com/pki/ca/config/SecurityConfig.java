@@ -80,7 +80,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/v1/certificates/*/download").permitAll()
                         // Pre-flight CORS OPTIONS requests
                         .requestMatchers(HttpMethod.POST, "/api/v1/ocsp").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/crl/current").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/crl/current","/api/v1/issuers/*/issuer.der","/api/v1/issuers/*/chain","/api/v1/issuers/*/crl/current").permitAll()
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // Protected admin user management
                         .requestMatchers("/api/v1/admin/**").hasRole("CA_ADMIN")
