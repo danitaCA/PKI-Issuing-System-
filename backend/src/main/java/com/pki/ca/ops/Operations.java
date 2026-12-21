@@ -65,10 +65,18 @@ public class Operations implements HealthIndicator {
     public void refresh() {
         if(!busy.compareAndSet(false,true)) return;
         phase="DATABASE";
-        var future=worker.submit(()->{
-            try { return collect(); }
-            finally { busy.set(false); }
-        });
+        // Cancellation can happen before collect starts. The executor must still
+        // release admission, but only after any already-running probe has exited.
+        var future=new FutureTask<Map<String,Object>>(this::collect);
+        try {
+            worker.execute(()->{
+                try { future.run(); }
+                finally { busy.set(false); }
+            });
+        } catch(RejectedExecutionException stopped) {
+            busy.set(false);
+            throw stopped;
+        }
         try { latest=future.get(Math.max(1,Math.min(timeout,10000)),TimeUnit.MILLISECONDS); }
         catch(Exception failure) {
             future.cancel(true);
@@ -177,6 +185,7 @@ public class Operations implements HealthIndicator {
         if(count("select count(*) from ops_backup where result='FAILED' or (result='STARTED' and started_at<?)",now.minusHours(1))>0)
             issues.add("BACKUP_FAILED");
         if(metrics.failures(window)>=threshold) issues.add("ISSUANCE_FAILURES");
+        if(metrics.recent("capacity",window)) issues.add("SIGNING_BUSY");
         if(metrics.recent("hsm",window)) issues.add("HSM_OPERATION");
         if(metrics.recent("denied",window)) issues.add("ADMIN_DENIED");
         if(metrics.recent("crl",window)) issues.add("CRL_PUBLICATION");

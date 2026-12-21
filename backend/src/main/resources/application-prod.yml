@@ -4,6 +4,11 @@ spring:
     username: ${DB_USER}
     password: ${DB_PASSWORD}
     hikari:
+      maximum-pool-size: 12
+      minimum-idle: 2
+      data-source-properties:
+        connectTimeout: 3000
+        socketTimeout: 15000
       connection-timeout: 3000
       validation-timeout: 1500
   flyway:

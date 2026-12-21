@@ -27,9 +27,9 @@ class LiveInteropTest {
     String base;
     private final String origin="https://issuer.example.org";
 
-    private ServletWebServerApplicationContext start(boolean bootstrap) {
+    ServletWebServerApplicationContext start(boolean bootstrap) {
         var app=(ServletWebServerApplicationContext)new SpringApplicationBuilder(PkiIssuingCaApplication.class)
-            .profiles("test").run("--server.address=127.0.0.1","--server.port=0",
+            .profiles("test").run("--server.address=127.0.0.1","--server.port=0","--spring.datasource.hikari.connection-timeout=3000",
                 "--spring.datasource.url="+MySqlSupport.url("pki_live"),"--spring.datasource.username=pki_test",
                 "--spring.datasource.password="+MySqlSupport.password(),"--spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver",
                 "--spring.jpa.database-platform=org.hibernate.dialect.MySQLDialect","--app.hsm.enabled=true",

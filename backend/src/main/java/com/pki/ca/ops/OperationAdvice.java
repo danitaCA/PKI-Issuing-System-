@@ -9,8 +9,12 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.slf4j.*;
 
 @Aspect
+@org.springframework.core.annotation.Order(100)
 @Component
 public class OperationAdvice {
+    // Acquire before transaction advice. Reserve capacity for publication and journal writes.
+    private final java.util.concurrent.Semaphore issuance = new java.util.concurrent.Semaphore(3);
+    private final java.util.concurrent.Semaphore responses = new java.util.concurrent.Semaphore(4);
     private final ObjectProvider<Signals> signals;
     private final ObjectProvider<AuditGuard> audit;
     private final ObjectProvider<AlertStore> store;
@@ -52,7 +56,14 @@ public class OperationAdvice {
             default -> "crl";
         };
         String outcome="failed";
+        var gate=switch(task) {
+            case "issuance" -> issuance;
+            case "ocsp" -> responses;
+            default -> null;
+        };
+        boolean admitted=gate==null || gate.tryAcquire();
         try {
+            if(!admitted) throw new HsmOperationException("Signing capacity busy","PKI-50003");
             if(java.util.Set.of("issuance","activation","ocsp","crl","begin","stage").contains(task)) audit.getObject().verify();
             Object result=point.proceed();
             if(result instanceof com.pki.ca.dto.response.EnrollmentResponse enrollment)
@@ -77,13 +88,15 @@ public class OperationAdvice {
             }
             return result;
         } catch(Throwable failure) {
-            outcome=failure instanceof HsmOperationException?"hsm":
+            outcome=!admitted?"busy":failure instanceof HsmOperationException?"hsm":
                 failure instanceof org.springframework.dao.DataAccessException?"database":
                 failure instanceof com.pki.ca.exception.BadRequestException?"policy":"failed";
             throw failure;
         } finally {
+            if(admitted && gate!=null) gate.release();
             try {
                 var s=signals.getObject();
+                if(!admitted) s.event("capacity");
                 s.elapsed(task,outcome,start);
                 boolean bad=java.util.Set.of("failed","hsm","database","policy").contains(outcome);
                 if(bad) s.event(task);

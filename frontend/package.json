@@ -10,18 +10,18 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
-    "vue": "^3.4.38",
-    "vue-router": "^4.4.3",
+    "axios": "^1.7.7",
     "pinia": "^2.2.2",
-    "axios": "^1.7.7"
+    "vue": "^3.4.38",
+    "vue-router": "^4.4.3"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^5.1.2",
-    "typescript": "^5.5.4",
-    "vite": "^5.4.2",
-    "vue-tsc": "^2.1.4",
-    "vitest": "^2.0.5",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.4.6",
-    "jsdom": "^25.0.0"
+    "jsdom": "^25.0.0",
+    "typescript": "^5.5.4",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.4"
   }
 }

@@ -67,7 +67,7 @@ public class CertificateController {
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "10") int size) {
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Pageable pageable = certificatePage(page, size);
         Page<CertificateSummaryResponse> result = profile!=null || owner!=null || issuer!=null || notBeforeAfter!=null
                 ? certificateQueryService.filter(status, commonName, serialNumber, notAfterBefore, pageable,
                     profile, owner, issuer, notBeforeAfter,null)
@@ -93,7 +93,7 @@ public class CertificateController {
             @RequestParam(value = "page", defaultValue = "0") int page,
             @RequestParam(value = "size", defaultValue = "10") int size) {
 
-        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        Pageable pageable = certificatePage(page, size);
         Page<CertificateSummaryResponse> result = profile!=null || issuer!=null || status!=null || commonName!=null
                 || serialNumber!=null || notBeforeAfter!=null || notAfterBefore!=null
                 ? certificateQueryService.filter(status, commonName, serialNumber, notAfterBefore, pageable,
@@ -126,11 +126,13 @@ public class CertificateController {
                 .body(download.getData());
     }
 
+    static Pageable certificatePage(int page, int size) {
+        if (page < 0 || size < 1 || (long) page * Math.min(size, 100) > Integer.MAX_VALUE)
+            throw new com.pki.ca.exception.BadRequestException("Invalid page bounds");
+        return PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "createdAt", "id"));
+    }
+
     private String resolveClientIp(HttpServletRequest request) {
-        String xf = request.getHeader("X-Forwarded-For");
-        if (xf != null && !xf.isBlank()) {
-            return xf.split(",")[0].trim();
-        }
         return request.getRemoteAddr() != null ? request.getRemoteAddr() : "127.0.0.1";
     }
 }

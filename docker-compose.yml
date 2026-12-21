@@ -4,12 +4,12 @@ services:
     container_name: pki-mysql-dev
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-RootPassSecure123!}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Supply a development root password}
       MYSQL_DATABASE: ${DB_NAME:-pki_ca_db}
       MYSQL_USER: ${DB_USER:-pki_app_user}
-      MYSQL_PASSWORD: ${DB_PASSWORD:-AppPassSecure123!}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Supply a development database password}
     ports:
-      - "${DB_PORT:-3306}:3306"
+      - "127.0.0.1:${DB_PORT:-3306}:3306"
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_unicode_ci
@@ -19,7 +19,7 @@ services:
     volumes:
       - mysql_dev_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD:-RootPassSecure123!}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
       timeout: 5s
       retries: 5

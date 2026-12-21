@@ -1,0 +1,16 @@
+services:
+  app:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_CONFIG_IMPORT: configtree:/run/config/
+      PKI_AUDIT_DIR: /custody
+      PKI_AUDIT_KEY_FILE: /run/secrets/checkpoint
+      SOFTHSM2_LIB: /vendor/pkcs11.so
+      HSM_PROVIDER_NAME: EnterpriseToken
+    volumes:
+      - ${PKI_FILES}/config:/run/config:ro
+      - ${PKI_FILES}/vendor:/vendor:ro
+      - ${PKI_FILES}/custody:/custody:ro
+    secrets: [checkpoint]
+secrets:
+  checkpoint: {file: "${PKI_FILES}/checkpoint"}

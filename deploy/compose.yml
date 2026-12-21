@@ -1,0 +1,94 @@
+x-locked: &locked
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=48m,mode=1777,noexec,nosuid"]
+  pids_limit: 160
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+services:
+  app:
+    <<: *locked
+    build: {context: .., dockerfile: deploy/Dockerfile, target: runtime}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+    mem_limit: 768m
+    cpus: 2
+    stop_grace_period: 45s
+    networks: [edge, scrape]
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:8080/actuator/health/liveness"]
+      interval: 10s
+      timeout: 4s
+      start_period: 120s
+      retries: 6
+  proxy:
+    <<: *locked
+    build: {context: .., dockerfile: deploy/Dockerfile, target: edge}
+    mem_limit: 64m
+    cpus: 0.5
+    networks: [edge]
+    ports: ["127.0.0.1:18443:8443"]
+    secrets: [tls_cert, tls_key, operator_ca]
+    depends_on:
+      app: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","nginx","-t"]
+      interval: 30s
+  prometheus:
+    <<: *locked
+    image: prom/prometheus:v3.5.0
+    networks: [scrape, dashboards]
+    secrets: [scrape_token]
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=2d","--storage.tsdb.retention.size=128MB"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - samples:/prometheus
+    mem_limit: 256m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+  grafana:
+    <<: *locked
+    init: true
+    stop_grace_period: 60s
+    image: grafana/grafana:12.3.1
+    networks: [dashboards]
+    ports: ["127.0.0.1:13001:3000"]
+    secrets: [grafana_password]
+    environment:
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_MAX_OPEN_CONN: "4"
+      GF_DATABASE_MAX_IDLE_CONN: "1"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - dashboards:/var/lib/grafana
+      - ../monitoring/datasource.yml:/etc/grafana/provisioning/datasources/ca.yml:ro
+      - ../monitoring/provider.yml:/etc/grafana/provisioning/dashboards/ca.yml:ro
+      - ../monitoring/dashboard.json:/etc/pki-dashboard/overview.json:ro
+    mem_limit: 384m
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD","wget","-qO-","http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      start_period: 2m
+networks:
+  edge: {}
+  scrape: {internal: true}
+  dashboards: {}
+volumes:
+  samples: {}
+  dashboards: {}
+secrets:
+  tls_cert: {file: "${PKI_FILES:?external directory}/tls.crt"}
+  tls_key: {file: "${PKI_FILES}/tls.key"}
+  operator_ca: {file: "${PKI_FILES}/operator.crt"}
+  scrape_token: {file: "${PKI_FILES}/scrape_token"}
+  grafana_password: {file: "${PKI_FILES}/grafana_password"}

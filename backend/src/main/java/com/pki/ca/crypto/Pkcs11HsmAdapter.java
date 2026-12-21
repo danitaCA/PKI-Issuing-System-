@@ -97,20 +97,10 @@ public class Pkcs11HsmAdapter implements CryptoProvider {
         log.info("Initializing SunPKCS11 cryptographic adapter with library: '{}', slotListIndex: {}", libraryPath, slotListIndex);
 
         File libFile = new File(libraryPath);
-        if (!libFile.exists()) {
-            // Check fallback platform paths for cross-platform containerized testing if needed
-            String linuxPath = "/usr/lib/softhsm/libsofthsm2.so";
-            String debianPath = "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so";
-            if (new File(linuxPath).exists()) {
-                libraryPath = linuxPath;
-            } else if (new File(debianPath).exists()) {
-                libraryPath = debianPath;
-            } else {
-                throw new HsmOperationException(
-                        "PKCS#11 shared library file not found at path: " + libraryPath + ". SoftHSM must be installed.",
-                        "PKI-50001"
-                );
-            }
+        if (!libFile.isAbsolute() || !libFile.isFile() || !libFile.canRead()
+                || libraryPath.chars().anyMatch(Character::isISOControl)
+                || !providerInstanceName.matches("[A-Za-z0-9_-]{1,80}") || slotListIndex < 0) {
+            throw new HsmOperationException("Invalid or unavailable configured PKCS#11 module", "PKI-50001");
         }
 
         try {

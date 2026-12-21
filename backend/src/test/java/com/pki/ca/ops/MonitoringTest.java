@@ -63,6 +63,28 @@ class MonitoringTest {
         } finally { ops.shutdown(); }
     }
 
+    @Test void timeoutBeforeDispatchDoesNotDisableFutureSamples() throws Exception {
+        var db=mock(JdbcTemplate.class);
+        when(db.queryForObject(anyString(),eq(Long.class),any(Object[].class)))
+            .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("offline"));
+        var ops=new Operations(db,mock(CryptoProvider.class),null,null,signals,null,null,Clock.systemUTC());
+        var worker=(java.util.concurrent.ExecutorService)
+            org.springframework.test.util.ReflectionTestUtils.getField(ops,"worker");
+        var latch=new java.util.concurrent.CountDownLatch(1);
+        try {
+            worker.submit(()->{ latch.await(); return null; });
+            org.springframework.test.util.ReflectionTestUtils.setField(ops,"timeout",10L);
+            ops.refresh();
+            assertFalse((boolean)ops.snapshot().get("ready"));
+            verifyNoInteractions(db);
+            latch.countDown();
+            worker.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+            org.springframework.test.util.ReflectionTestUtils.setField(ops,"timeout",4000L);
+            ops.refresh();
+            verify(db).queryForObject(anyString(),eq(Long.class),any(Object[].class));
+        } finally { latch.countDown(); ops.shutdown(); }
+    }
+
     @Test void scheduledFailureAndRecoveryPreserveSuccessTime() {
         var db=new JdbcTemplate(new DriverManagerDataSource("jdbc:h2:mem:job;DB_CLOSE_DELAY=-1","sa",""));
         db.execute("create table ops_job(name varchar,last_run timestamp,last_success timestamp,failures int)");

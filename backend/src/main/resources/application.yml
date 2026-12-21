@@ -18,6 +18,15 @@ spring:
     locations: classpath:db/migration
 
 server:
+  shutdown: graceful
+  forward-headers-strategy: none
+  tomcat:
+    threads:
+      max: 48
+      min-spare: 4
+    max-connections: 256
+    accept-count: 64
+    connection-timeout: 10s
   port: ${SERVER_PORT:8080}
   error:
     include-message: never

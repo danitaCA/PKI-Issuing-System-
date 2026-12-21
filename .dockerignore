@@ -1,0 +1,17 @@
+**
+!backend/
+!backend/target/
+!backend/target/pki-issuing-ca-1.0.0-SNAPSHOT.jar
+!backend/target/apks/
+!backend/target/apks/*.apk
+!frontend/
+!backend/target/apks/
+!backend/target/apks/*.apk
+!frontend/dist/
+!backend/target/apks/
+!backend/target/apks/*.apk
+!frontend/dist/**
+!deploy/
+!deploy/nginx.conf
+!deploy/lab.sh
+!deploy/Dockerfile

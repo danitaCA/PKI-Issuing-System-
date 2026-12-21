@@ -1,0 +1,9 @@
+# Release gates
+
+- [ ] Verified image digests and provenance, SBOM/license approval, dependency, static, secret and image scans triaged. No unresolved applicable critical or high findings.
+- [ ] Isolated vendor token, authorized module ABI, protected PIN delivery, correct generation binding and verified session limits. Demonstrate recovery with real hardware.
+- [ ] Explicit production profile, no development bootstrap, no docs/debug endpoints, independent HTTPS origin and client trust, restricted CORS, MySQL hostname validation and scoped principals. Check actual startup rejection for invalid settings before ingress.
+- [ ] Separate offline root, two-person approval, hardware access logs, independently authenticated fresh seal, encrypted backup, verified replay, retention, RPO and RTO drill.
+- [ ] Alert delivery during monitoring failure, trusted time, protected logs, bounded resource use, public OCSP/CRL interoperability and private metrics access tested under sustained load.
+- [ ] **Mandatory privileged MFA integration outstanding.** Current JWT epoch and logout controls revoke sessions but do not prove recent MFA. Require a managed OIDC provider with phishing-resistant factors, approved enrollment and dual-control recovery. Validate issuer, audience, signature, nonce, authentication time and assurance. Bind local roles to reviewed immutable identities. Require fresh step-up for activation, compromise, restore, trust and security changes. Enforce reset authorization, one-use challenges and rate limits at the identity provider. Prevent direct password or bearer bypass. Client TLS alone does not implement these controls.
+- [ ] Restrict operator client CA, revocation enforcement, external network access, host secrets and egress. Validate long-term rollover, high-volume latency, independent recovery and business-hours availability. No certification or SLA inference from this lab.

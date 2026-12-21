@@ -1,5 +1,11 @@
 # PKI Issuing Certificate Authority System
 
+## Phase 8 verification
+
+See the [implementation report](docs/phase-8/implementation-report.md), [measured workload](docs/phase-8/performance-benchmark-report.md), [NFR matrix](docs/phase-8/non-functional-requirements-verification.md), [deployment and rollback runbook](docs/phase-8/deployment-runbook.md) and [release gates](docs/phase-8/production-security-checklist.md). Run the local workload separately with `powershell.exe -NoProfile -File backend/benchmark.ps1`. It creates a private SoftHSM token and a disposable MySQL instance. Never load test an existing CA.
+
+Use deploy/compose.yml with exactly one of lab.yml or production.yml as described in the runbook. Lab data and token state are ephemeral. The development-only root Compose database now requires DB_ROOT_PASSWORD and DB_PASSWORD, and binds only to loopback. Keep secrets outside the checkout. Use Node 24.15+ for the updated frontend tooling. The production UI omits the evaluation switcher. Production acceptance remains open.
+
 ## Phase 7 · Operations and security
 
 Read the [implementation report](docs/phase-7/implementation-report.md), [monitoring configuration](docs/phase-7/monitoring-architecture.md), [metrics](docs/phase-7/metrics-reference.md), [alert policy](docs/phase-7/alerting-policy.md) and [incident runbooks](docs/phase-7/operational-runbooks.md). V9 adds session invalidation, operational records and an audit consistency floor. Existing JWTs require a new login. Back up and verify V8 before migration. The [independent seal ceremony](docs/phase-7/audit-checkpoint-architecture.md) and [V9 archive requirements](docs/phase-7/backup-governance.md) supersede the earlier backup CLI instructions.

@@ -33,6 +33,11 @@ public interface CertificateRepository extends JpaRepository<Certificate, Long>,
 
     boolean existsBySerialNumber(String serialNumber);
 
+    @Override
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "enrollmentRequest.profile")
+    Page<Certificate> findAll(org.springframework.data.jpa.domain.Specification<Certificate> spec, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = "enrollmentRequest.profile")
     Page<Certificate> findByEnrollmentRequestRequesterId(Long requesterId, Pageable pageable);
 
     long countByStatus(CertificateStatus status);

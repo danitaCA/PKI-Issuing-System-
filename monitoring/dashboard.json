@@ -176,6 +176,22 @@
           "expr": "pki_journal"
         }
       ]
+    },
+    {
+      "id": 9,
+      "title": "Operations per second by outcome",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "pki-prom"},
+      "gridPos": {"x": 0, "y": 28, "w": 12, "h": 7},
+      "targets": [{"refId": "A", "expr": "sum by(operation,outcome) (rate(pki_operation_seconds_count{operation=~\"ocsp|issuance|revocation|hsm_sign\"}[5m]))"}]
+    },
+    {
+      "id": 10,
+      "title": "Database pool connections",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "pki-prom"},
+      "gridPos": {"x": 12, "y": 28, "w": 12, "h": 7},
+      "targets": [{"refId": "A", "expr": "{__name__=~\"pki_pool_(active|pending|max)\"}"}]
     }
   ]
 }

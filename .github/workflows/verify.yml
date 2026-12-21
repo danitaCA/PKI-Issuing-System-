@@ -1,0 +1,82 @@
+name: PKI verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
+      - name: Whitespace
+        run: git diff --check "${{ github.event.pull_request.base.sha || 'HEAD^' }}" HEAD
+      - name: Prepare ephemeral test services
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y softhsm2
+          sudo systemctl start mysql
+          pass=$(openssl rand -hex 24)
+          echo "::add-mask::$pass"
+          echo "PKI_MYSQL_PASSWORD=$pass" >> "$GITHUB_ENV"
+          echo "PKI_MYSQL_PORT=3306" >> "$GITHUB_ENV"
+          mysql -uroot -proot -e "CREATE USER 'pki_test'@'localhost' IDENTIFIED BY '$pass';"
+          for db in pki_clean pki_upgrade pki_live pki_workflow; do
+            mysql -uroot -proot -e "CREATE DATABASE $db; GRANT ALL ON $db.* TO 'pki_test'@'localhost';"
+          done
+          export SOFTHSM2_CONF="$RUNNER_TEMP/token.conf"
+          mkdir -m 700 "$RUNNER_TEMP/token"
+          echo "directories.tokendir = $RUNNER_TEMP/token" > "$SOFTHSM2_CONF"
+          echo "SOFTHSM2_CONF=$SOFTHSM2_CONF" >> "$GITHUB_ENV"
+          echo "SOFTHSM2_LIB=/usr/lib/softhsm/libsofthsm2.so" >> "$GITHUB_ENV"
+          for label in testA testB; do
+            softhsm2-util --init-token --free --label "$label" --pin 123456 --so-pin "$(openssl rand -hex 12)"
+          done
+      - name: Package, migration and live integration tests (Windows recovery drill runs separately)
+        working-directory: backend
+        run: mvn -B -ntp -Djacoco.skip=true '-Dtest=*Test,!RolloverRecoveryTest' package org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
+      - name: Vue regression and build
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts
+          npm run test:unit
+          npx --no-install vue-tsc --noEmit
+          npm run build
+          npm sbom --sbom-format cyclonedx > ../backend/target/frontend.cdx.json
+      - name: Runtime images
+        run: |
+          docker build --target runtime -f deploy/Dockerfile -t ca-runtime:ci .
+          docker build --target edge -f deploy/Dockerfile -t ca-edge:ci .
+      - name: npm advisories
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Maven SBOM advisories
+        if: always()
+        run: docker run --rm -v "$PWD/backend/target/bom.json:/bom.json:ro" aquasec/trivy:0.69.3 sbom --severity HIGH,CRITICAL --exit-code 1 /bom.json
+      - name: Scan runtime images without exposing the Docker socket
+        if: always()
+        run: |
+          for target in ca-runtime ca-edge; do
+            docker save "$target:ci" -o "$RUNNER_TEMP/$target.tar"
+            docker run --rm -v "$RUNNER_TEMP/$target.tar:/image.tar:ro" aquasec/trivy:0.69.3 image --input /image.tar --severity HIGH,CRITICAL --exit-code 1
+          done
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Secrets and configuration
+        run: docker run --rm -v "$PWD:/src:ro" aquasec/trivy:0.69.3 fs --scanners secret,misconfig --exit-code 1 /src
+      - name: Static analysis
+        if: always()
+        run: docker run --rm -v "$PWD:/src:ro" semgrep/semgrep:1.115.0 semgrep scan --config p/java --config p/typescript --metrics=off --error /src

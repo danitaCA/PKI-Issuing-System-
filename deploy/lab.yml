@@ -1,0 +1,50 @@
+services:
+  grafana:
+    # Keep disposable SQLite migrations off the host-backed volume.
+    environment:
+      GF_PATHS_DATA: /tmp
+      GF_PATHS_PLUGINS: /tmp/plugins
+  app:
+    build: {target: lab}
+    depends_on:
+      db: {condition: service_healthy}
+    networks: [data]
+    secrets: [db_password, pin, jwt, admin, scrape_token]
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      DB_HOST: db
+      SOFTHSM2_SLOT_INDEX: "0"
+      CA_AUTO_BOOTSTRAP_ENABLED: "true"
+      PKI_PUBLICATION_ORIGIN: https://issuer.example.org:18443
+      CORS_ALLOWED_ORIGINS: https://issuer.example.org:18443
+      SPRING_APPLICATION_JSON: '{"spring.datasource.hikari.maximum-pool-size":10,"spring.datasource.hikari.minimum-idle":1,"spring.datasource.hikari.connection-timeout":3000,"spring.datasource.hikari.data-source-properties.socketTimeout":15000,"spring.datasource.hikari.data-source-properties.connectTimeout":3000}'
+      CRL_POLL_MS: "2000"
+  db:
+    image: mysql:8.0.36
+    command: ["--innodb-buffer-pool-size=64M","--max-connections=40","--skip-log-bin","--performance-schema=OFF"]
+    user: "999:999"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:size=32m,mode=1777","/var/run/mysqld:uid=999,gid=999","/var/lib/mysql:uid=999,gid=999,size=384m"]
+    networks: [data]
+    mem_limit: 640m
+    cpus: 1
+    secrets: [db_password, db_root]
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/db_root
+      MYSQL_DATABASE: pki_ca_db
+      MYSQL_USER: pki_app_user
+      MYSQL_PASSWORD_FILE: /run/secrets/db_password
+    healthcheck:
+      test: ["CMD","mysqladmin","--protocol=tcp","-h","127.0.0.1","ping"]
+      interval: 5s
+      retries: 24
+networks:
+  data: {internal: true}
+secrets:
+  db_root: {file: "${PKI_FILES}/db_root"}
+  db_password: {file: "${PKI_FILES}/db_password"}
+  pin: {file: "${PKI_FILES}/pin"}
+  jwt: {file: "${PKI_FILES}/jwt"}
+  admin: {file: "${PKI_FILES}/admin"}

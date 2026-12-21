@@ -24,6 +24,7 @@ const regPassword = ref('');
 const regConfirmPassword = ref('');
 const isSubmitting = ref(false);
 
+const evaluation = import.meta.env.DEV;
 const demoPersonas = [
   { role: 'CA_ADMIN', username: 'admin', label: 'Admin (CA_ADMIN)' },
   { role: 'RA_OPERATOR', username: 'ra_operator', label: 'RA Operator' },
@@ -34,7 +35,7 @@ const demoPersonas = [
 
 function selectPersona(personaUsername: string) {
   username.value = personaUsername;
-  password.value = 'ChangeMe123!';
+  password.value = '';
   errorProblem.value = null;
 }
 
@@ -140,7 +141,7 @@ async function handleRegister() {
       </div>
 
       <!-- Quick Persona Switcher for Evaluation -->
-      <div class="persona-card glass-panel">
+      <div v-if="evaluation" class="persona-card glass-panel">
         <div class="persona-header">
           <span class="persona-icon">⚡</span>
           <span class="persona-text">Quick Persona Switcher (Evaluation Preset)</span>
