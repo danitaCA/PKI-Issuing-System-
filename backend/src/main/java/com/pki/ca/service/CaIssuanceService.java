@@ -1,5 +1,7 @@
 package com.pki.ca.service;
 
+import com.pki.ca.ops.WorkTimings;
+
 import com.pki.ca.crypto.CryptoProvider;
 import com.pki.ca.crypto.SerialNumberGenerator;
 import com.pki.ca.dto.response.CertificateResponse;
@@ -92,6 +94,7 @@ public class CaIssuanceService {
                 requestId, issuerPrincipal.getUsername(), issuerPrincipal.getId(), clientIp);
 
         // 1. Role Authorization Check
+        long lap = WorkTimings.start();
         boolean isAuthorized = issuerPrincipal.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().equals("ROLE_RA_OPERATOR") || a.getAuthority().equals("ROLE_CA_ADMIN"));
         if (!isAuthorized) {
@@ -104,7 +107,7 @@ public class CaIssuanceService {
                 .orElseThrow(() -> new ResourceNotFoundException("Issuer user not found: " + issuerPrincipal.getId()));
 
         // 2. Load authoritative persisted request
-        EnrollmentRequest request = enrollmentRequestRepository.findById(requestId)
+        EnrollmentRequest request = enrollmentRequestRepository.findByIdWithDetails(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Enrollment request not found with ID: " + requestId));
 
         // 3. Idempotency Check: If already issued, return existing certificate record safely
@@ -136,6 +139,7 @@ public class CaIssuanceService {
         }
 
         // 5. Authoritative Separation of Duties (SoD) & Approval History Revalidation
+        lap = WorkTimings.end("issue.lookup",lap);
         revalidateApprovalHistory(request);
 
         // 6. Certificate Profile Revalidation at Issuance Time
@@ -149,6 +153,7 @@ public class CaIssuanceService {
 
         // 7. CA Readiness & Token Key Availability Check
         CaAuthority ca = caAuthorityService.getActiveCa();
+        lap = WorkTimings.end("issue.policy",lap);
         caAuthorityService.lockForIssuance(ca,requestId);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         if (now.isBefore(ca.getNotBefore()) || now.isAfter(ca.getNotAfter())) {
@@ -193,7 +198,9 @@ public class CaIssuanceService {
             throw new com.pki.ca.exception.ConflictException("Previous attempt requires reconciliation.","PKI-40953");
 
         // 9. Allocate Unique 128-bit Random Serial Number with Collision Retry Semantics
+        lap = WorkTimings.end("issue.lockHistory",lap);
         String serialHex = allocateUniqueSerialNumber();
+        lap = WorkTimings.end("issue.serial",lap);
         BigInteger serialBigInt = new BigInteger(serialHex, 16);
 
         // 10. Durable Attempt Reservation
@@ -205,6 +212,7 @@ public class CaIssuanceService {
         attempt.setInitiatedBy(issuerUser);
         IssuanceAttempt savedAttempt = issuanceAttemptRepository.saveAndFlush(attempt);
 
+        lap = WorkTimings.end("issue.attempt",lap);
         journal.reserve(requestId,ca.getId(),serialHex,issuerUser.getId());
 
         // 11. HSM Signature & Certificate Construction
@@ -214,9 +222,11 @@ public class CaIssuanceService {
         X509Certificate x509Cert;
         String certPem;
         try {
+            lap = WorkTimings.end("issue.reserve",lap);
             x509Cert = certificateBuilderService.buildAndSignCertificate(request, ca, serialBigInt);
             certPem = certificateBuilderService.convertToPem(x509Cert);
 
+            lap = WorkTimings.end("issue.build",lap);
             journal.record(requestId,serialHex,certPem);
             savedAttempt.setSignedCertificatePem(certPem);
             savedAttempt.setStatus(IssuanceAttemptStatus.SIGNED);
@@ -231,6 +241,7 @@ public class CaIssuanceService {
 
         // 12. Persist Certificate Record & Update Request State
         try {
+            lap = WorkTimings.end("issue.record",lap);
             byte[] certBytes = x509Cert.getEncoded();
             String fingerprintSha256 = certificateBuilderService.computeSha256Fingerprint(certBytes);
             String publicKeyPem = certificateBuilderService.convertToPem(x509Cert.getPublicKey());
@@ -264,6 +275,7 @@ public class CaIssuanceService {
                     savedCertificate.getSubjectDn(), savedCertificate.getIssuerDn(), savedCertificate.getFingerprintSha256(),
                     issuerUser.getUsername(), issuerUser.getId(), clientIp);
 
+            lap = WorkTimings.end("issue.persist",lap);
             return mapToResponse(savedCertificate);
 
         } catch (Exception ex) {

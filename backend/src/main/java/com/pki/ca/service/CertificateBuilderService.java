@@ -1,5 +1,7 @@
 package com.pki.ca.service;
 
+import com.pki.ca.ops.WorkTimings;
+
 import com.pki.ca.crypto.CryptoProvider;
 import com.pki.ca.entity.CaAuthority;
 import com.pki.ca.entity.CertificateProfile;
@@ -96,12 +98,16 @@ public class CertificateBuilderService {
             }
 
             // 4. Initialize Bouncy Castle X.509 v3 Builder
-            X500Name issuerX500 = new X500Name(ca.getSubjectDn());
+            long lap = WorkTimings.start();
+            X509Certificate issuerCertificate = null;
+            X500Name issuerX500;
             if (ca.getCertificatePem() != null && !ca.getCertificatePem().isBlank()) {
-                var issuerCertificate = LeafIdentity.parse(ca.getCertificatePem());
+                issuerCertificate = LeafIdentity.parse(ca.getCertificatePem());
                 if (!issuerCertificate.getPublicKey().equals(caPublicKey))
                     throw new IllegalStateException("CA signing key does not match issuer certificate");
                 issuerX500 = X500Name.getInstance(issuerCertificate.getSubjectX500Principal().getEncoded());
+            } else {
+                issuerX500 = new X500Name(ca.getSubjectDn());
             }
             X500Name subjectX500 = new X500Name(request.getSubjectDn());
 
@@ -137,7 +143,8 @@ public class CertificateBuilderService {
             certBuilder.addExtension(Extension.subjectKeyIdentifier, false, extUtils.createSubjectKeyIdentifier(subjectPublicKey));
 
             // 5c. Authority Key Identifier (AKI)
-            certBuilder.addExtension(Extension.authorityKeyIdentifier, false, ca.getCertificatePem()==null || ca.getCertificatePem().isBlank() ? extUtils.createAuthorityKeyIdentifier(caPublicKey) : extUtils.createAuthorityKeyIdentifier(LeafIdentity.parse(ca.getCertificatePem())));
+            certBuilder.addExtension(Extension.authorityKeyIdentifier, false, issuerCertificate == null
+                ? extUtils.createAuthorityKeyIdentifier(caPublicKey) : extUtils.createAuthorityKeyIdentifier(issuerCertificate));
 
             // 5d. Key Usage
             int keyUsageMask = mapKeyUsages(profile != null ? profile.getKeyUsages() : Collections.emptyList());
@@ -165,6 +172,7 @@ public class CertificateBuilderService {
 
             // 6. Sign Certificate using HSM / Cryptographic Provider
             String sigAlg = resolveSignatureAlgorithm(ca.getAlgorithm());
+            lap = WorkTimings.end("cert.extensions",lap);
             ContentSigner contentSigner = cryptoProvider.createContentSigner(ca.getHsmKeyAlias(), sigAlg);
 
             X509CertificateHolder certHolder = certBuilder.build(contentSigner);
@@ -173,6 +181,7 @@ public class CertificateBuilderService {
                     .getCertificate(certHolder);
 
             // 7. Cryptographic Sanity Verification of Finished Certificate
+            lap = WorkTimings.end("cert.sign",lap);
             x509Certificate.verify(caPublicKey);
             log.info("Cryptographic signature of newly built certificate verified successfully against CA public key.");
 

@@ -1,5 +1,11 @@
 # PKI Issuing Certificate Authority System
 
+## Phase 8.1 release assessment
+
+Release is on hold. See the [remediation report](docs/phase-8/phase-8.1-remediation-report.md) and [production acceptance matrix](docs/phase-8/production-acceptance-matrix.md). Before building either Linux amd64 image, run `./deploy/fetch-updates.ps1` to populate the ignored APK directories. The [runbook](docs/phase-8/deployment-runbook.md) covers the additional lab dependencies.
+
+For an isolated Windows workload use `./backend/benchmark.ps1 -SustainSeconds 30 -Profile -Scale` in a fresh shell with test prerequisites installed. This creates disposable MySQL data and SoftHSM keys. Remove the reported test directories after shutdown. The scale option adds real test issuance and transaction-local synthetic CRL fixtures. Never use production token paths or production credentials.
+
 ## Phase 8 verification
 
 See the [implementation report](docs/phase-8/implementation-report.md), [measured workload](docs/phase-8/performance-benchmark-report.md), [NFR matrix](docs/phase-8/non-functional-requirements-verification.md), [deployment and rollback runbook](docs/phase-8/deployment-runbook.md) and [release gates](docs/phase-8/production-security-checklist.md). Run the local workload separately with `powershell.exe -NoProfile -File backend/benchmark.ps1`. It creates a private SoftHSM token and a disposable MySQL instance. Never load test an existing CA.

@@ -157,7 +157,7 @@ class CaIssuanceServiceTest {
     @DisplayName("Should successfully issue certificate for fully approved single-approval request")
     void shouldIssueCertificateSuccessfully() throws Exception {
         when(userRepository.findById(40L)).thenReturn(Optional.of(operatorUser));
-        when(enrollmentRequestRepository.findById(100L)).thenReturn(Optional.of(enrollmentRequest));
+        when(enrollmentRequestRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(enrollmentRequest));
         when(certificateRepository.findByEnrollmentRequestId(100L)).thenReturn(Optional.empty());
         when(caAuthorityService.getActiveCa()).thenReturn(caAuthority);
         when(cryptoProvider.keyExists("issuing-ca-key-01")).thenReturn(true);
@@ -224,7 +224,7 @@ class CaIssuanceServiceTest {
     void shouldRejectIssuanceWhenRequestNotApproved() {
         enrollmentRequest.setStatus(RequestStatus.PENDING_REVIEW);
         when(userRepository.findById(40L)).thenReturn(Optional.of(operatorUser));
-        when(enrollmentRequestRepository.findById(100L)).thenReturn(Optional.of(enrollmentRequest));
+        when(enrollmentRequestRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(enrollmentRequest));
         when(certificateRepository.findByEnrollmentRequestId(100L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> caIssuanceService.issueCertificate(100L, operatorPrincipal, "127.0.0.1"))
@@ -244,7 +244,7 @@ class CaIssuanceServiceTest {
         enrollmentRequest.addApproval(selfApproval);
 
         when(userRepository.findById(40L)).thenReturn(Optional.of(operatorUser));
-        when(enrollmentRequestRepository.findById(100L)).thenReturn(Optional.of(enrollmentRequest));
+        when(enrollmentRequestRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(enrollmentRequest));
         when(certificateRepository.findByEnrollmentRequestId(100L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> caIssuanceService.issueCertificate(100L, operatorPrincipal, "127.0.0.1"))
@@ -258,7 +258,7 @@ class CaIssuanceServiceTest {
         profile.setRequiresDualApproval(true);
         // Only 1 approval present
         when(userRepository.findById(40L)).thenReturn(Optional.of(operatorUser));
-        when(enrollmentRequestRepository.findById(100L)).thenReturn(Optional.of(enrollmentRequest));
+        when(enrollmentRequestRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(enrollmentRequest));
         when(certificateRepository.findByEnrollmentRequestId(100L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> caIssuanceService.issueCertificate(100L, operatorPrincipal, "127.0.0.1"))
@@ -279,7 +279,7 @@ class CaIssuanceServiceTest {
         existing.setFingerprintSha256("existing-sha256");
 
         when(userRepository.findById(40L)).thenReturn(Optional.of(operatorUser));
-        when(enrollmentRequestRepository.findById(100L)).thenReturn(Optional.of(enrollmentRequest));
+        when(enrollmentRequestRepository.findByIdWithDetails(100L)).thenReturn(Optional.of(enrollmentRequest));
         when(certificateRepository.findByEnrollmentRequestId(100L)).thenReturn(Optional.of(existing));
 
         CertificateResponse response = caIssuanceService.issueCertificate(100L, operatorPrincipal, "127.0.0.1");

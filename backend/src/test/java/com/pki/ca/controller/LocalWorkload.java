@@ -63,11 +63,14 @@ class LocalWorkload {
         double wall=(System.nanoTime()-start)/1e9;
         var sorted=times.stream().sorted().toList();
         int count=sorted.size();
-        System.out.printf(Locale.ROOT,"BENCH %s %s %d %d %d %.3f %.2f %.2f",Instant.now(),label,workers,n,n-count,wall,n/wall,count/wall);
+        var line=new StringBuilder();
+        var output=new Formatter(line,Locale.ROOT);
+        output.format("BENCH %s %s %d %d %d %.3f %.2f %.2f",Instant.now(),label,workers,n,n-count,wall,n/wall,count/wall);
         for(double q:new double[]{.5,.95,.99,1})
-            System.out.printf(Locale.ROOT," %.2f",count==0?0:sorted.get((int)Math.ceil(q*count)-1));
-        System.out.printf(Locale.ROOT," %.1f %d %d %d%n",(os.getProcessCpuTime()-cpu)/1e7/wall/os.getAvailableProcessors(),
+            output.format(" %.2f",count==0?0:sorted.get((int)Math.ceil(q*count)-1));
+        output.format(" %.1f %d %d %d%n",(os.getProcessCpuTime()-cpu)/1e7/wall/os.getAvailableProcessors(),
             ManagementFactory.getMemoryMXBean().getHeapMemoryUsage().getUsed()>>20,peak.get(),pending.get());
+        System.out.print(line);
         if(first.get()!=null) throw first.get();
     }
 
@@ -218,8 +221,15 @@ class LocalWorkload {
             var key=new byte[32];
             new java.security.SecureRandom().nextBytes(key);
             var store=new AuditCustody(db,dir,"bench",key,1,Duration.ofHours(1));
-            store.seal(0);
-            batch("audit",1,10,i->store.verify());
+            var unknown = CertificateID.deriveCertificateID(id,java.math.BigInteger.ONE.shiftLeft(140));
+            var probe = new OCSPReqBuilder().addRequest(unknown).build().getEncoded();
+            batch("unknown",2,40,i->{
+                var answer=(BasicOCSPResp)new OCSPResp(call("ocsp",null,probe)).getResponseObject();
+                assertTrue(answer.isSignatureValid(new JcaContentVerifierProviderBuilder().build(issuer.getPublicKey())));
+                assertEquals(unknown,answer.getResponses()[0].getCertID());
+                assertInstanceOf(UnknownStatus.class,answer.getResponses()[0].getCertStatus());
+            });
+            com.pki.ca.ops.WorkTimings.print();
             System.out.println("HSM "+app.getBean(com.pki.ca.ops.Signals.class).exposition().lines()
                 .filter(s->s.contains("hsm_sign")).toList());
             ManagementFactory.getGarbageCollectorMXBeans().forEach(gc->System.out.println("GC8 "+gc.getName()+" "+gc.getCollectionCount()+" "+gc.getCollectionTime()));
@@ -232,6 +242,69 @@ class LocalWorkload {
                 "select id from audit_events order by id limit 100","select * from signing_journal where request_id=1",
                 "select * from ops_alert where state='OPEN' order by observed_at limit 10","select count(*) from ops_backup"))
                 System.out.println("PLAN "+db.queryForObject("explain analyze "+sql,String.class).replace(serial[0],"SERIAL").replace('\n',' '));
+            if (Boolean.getBoolean("pki.bench.scale")) {
+                int volume=60;
+                long[] queue=new long[volume];
+                var issued=ConcurrentHashMap.<String>newKeySet();
+                for(int i=0;i<volume;i++){
+                    String host="volume"+i+".internal.corp";
+                    var form=new EnrollmentSubmissionRequest("TLS_SERVER",30,users.createCsrPem(2048,"CN="+host,host));
+                    queue[i]=json.readTree(call("enrollment/requests",ee,form)).required("requestId").asLong();
+                }
+                batch("volumeApproval",2,volume,i->call("ra/requests/"+queue[i]+"/approve",ra,new ApproveRequestDto("Identity checked")));
+                batch("volumeIssue",3,volume,i->{
+                    String value=json.readTree(call("ca/requests/"+queue[i]+"/issue",ra,Map.of())).required("serialNumber").asText();
+                    assertTrue(issued.add(value));
+                });
+                assertEquals(volume,issued.size());
+                var tx=new org.springframework.transaction.support.TransactionTemplate(
+                    app.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+                tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+                assertEquals("pki_live",db.queryForObject("select database()",String.class));
+                tx.executeWithoutResult(state -> {
+                    state.setRollbackOnly();
+                    db.execute("""
+                        create temporary table revocation_records (
+                            id bigint auto_increment primary key, certificate_id bigint not null,
+                            serial_number varchar(64) not null unique, ca_id bigint not null,
+                            reason_code varchar(32), crl_reason_code int not null, revocation_date datetime not null,
+                            initiated_by bigint, created_at datetime, index(ca_id,id))
+                        """);
+                    try {
+                        long ca=db.queryForObject("select id from ca_authorities where status='ACTIVE'",Long.class);
+                        long last=0;
+                        int prev=0;
+                        for(int size:new int[]{100,1000,10000}) {
+                            for(int i=prev;i<size;i+=100) {
+                                var rows=new ArrayList<Object[]>();
+                                for(int n1=i;n1<i+100;n1++) rows.add(new Object[]{n1+1,Integer.toHexString(n1+1),ca});
+                                db.batchUpdate("insert into revocation_records(certificate_id,serial_number,ca_id,reason_code,crl_reason_code,revocation_date,initiated_by,created_at) values(?,?,?,'KEY_COMPROMISE',1,utc_timestamp(),1,utc_timestamp())",rows);
+                            }
+                            prev=size;
+                            long from=System.nanoTime();
+                            long number=service.generate("benchmark");
+                            long elapsed=System.nanoTime()-from;
+                            assertTrue(number>last);
+                            last=number;
+                            byte[] bytes=db.queryForObject("select crl_der_bytes from crl_records where ca_id=? and crl_number=?",byte[].class,ca,number);
+                            var crl=(X509CRL)factory.generateCRL(new ByteArrayInputStream(bytes));
+                            crl.verify(issuer.getPublicKey());
+                            assertEquals(issuer.getSubjectX500Principal(),crl.getIssuerX500Principal());
+                            assertEquals(size,crl.getRevokedCertificates().size());
+                            for(int k=1;k<=size;k++) assertNotNull(crl.getRevokedCertificate(java.math.BigInteger.valueOf(k)));
+                            com.pki.ca.ops.WorkTimings.print();
+                            System.out.println("SCALE "+size+" "+elapsed/1e6+" "+bytes.length);
+                        }
+                    } catch(Exception e) {
+                        throw new IllegalStateException(e);
+                    } finally {
+                        db.execute("drop temporary table revocation_records");
+                    }
+                });
+            }
+            // This separate custody fixture must run after all application signing.
+            store.seal(0);
+            batch("audit",1,10,i->store.verify());
         }
     }
 }

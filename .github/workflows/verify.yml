@@ -44,6 +44,17 @@ jobs:
       - name: Package, migration and live integration tests (Windows recovery drill runs separately)
         working-directory: backend
         run: mvn -B -ntp -Djacoco.skip=true '-Dtest=*Test,!RolloverRecoveryTest' package org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeAggregateBom
+      - name: Require live suites and zero skips
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as xml
+          suites = [xml.parse(p).getroot() for p in pathlib.Path("backend/target/surefire-reports").glob("TEST-*.xml")]
+          for name in ("LiveInteropTest", "IssuanceCrashRecoveryIntegrationTest", "EnrollmentWorkflowIntegrationTest"):
+              if not any(s.get("name","").endswith("."+name) and int(s.get("tests")) for s in suites):
+                  raise SystemExit("Missing suite " + name)
+          if any(int(s.get(field)) for s in suites for field in ("failures","errors","skipped")):
+              raise SystemExit("Regression gate failed")
+          PY
       - name: Vue regression and build
         working-directory: frontend
         run: |
@@ -52,6 +63,8 @@ jobs:
           npx --no-install vue-tsc --noEmit
           npm run build
           npm sbom --sbom-format cyclonedx > ../backend/target/frontend.cdx.json
+      - name: Fetch signed Alpine updates
+        run: pwsh ./deploy/fetch-updates.ps1
       - name: Runtime images
         run: |
           docker build --target runtime -f deploy/Dockerfile -t ca-runtime:ci .

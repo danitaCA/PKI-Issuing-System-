@@ -34,7 +34,8 @@ if(process.argv.includes('--render')){
     await page.setExtraHTTPHeaders({authorization})
     await page.goto(origin+dashboard.meta.url+'?from=now-30m&to=now',{waitUntil:'commit',timeout:90000})
     await page.getByText('Database pool connections',{exact:true}).first().waitFor({timeout:150000})
-    await page.waitForTimeout(16000)
+    // Slow hosts can finish drawing long after the first panel title appears.
+    await page.locator('canvas').nth(9).waitFor({state:'visible',timeout:120000})
     await page.screenshot({path:'backend/target/dashboard8.png'})
     assert.ok(await page.locator('canvas').count()>=10)
     console.log('Rendered canvases',await page.locator('canvas').count())

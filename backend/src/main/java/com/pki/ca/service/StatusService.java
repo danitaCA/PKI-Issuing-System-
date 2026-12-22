@@ -1,5 +1,7 @@
 package com.pki.ca.service;
 
+import com.pki.ca.ops.WorkTimings;
+
 import com.pki.ca.crypto.CryptoProvider;
 import com.pki.ca.entity.CaAuthority;
 import java.math.BigInteger;
@@ -48,7 +50,10 @@ public class StatusService {
     private static Date date(LocalDateTime t) { return Date.from(t.toInstant(ZoneOffset.UTC)); }
 
     private X509Certificate issuer(CaAuthority ca, int usage, LocalDateTime until) throws Exception {
-        var cert = LeafIdentity.parse(ca.getCertificatePem());
+        return validateIssuer(LeafIdentity.parse(ca.getCertificatePem()),usage,until);
+    }
+
+    private X509Certificate validateIssuer(X509Certificate cert, int usage, LocalDateTime until) throws Exception {
         cert.checkValidity(date(now()));
         cert.checkValidity(date(until));
         boolean[] flags = cert.getKeyUsage();
@@ -115,6 +120,7 @@ public class StatusService {
         crl.addExtension(Extension.cRLNumber,false,new CRLNumber(BigInteger.valueOf(number)));
         crl.addExtension(Extension.authorityKeyIdentifier,false,
             new JcaX509ExtensionUtils().createAuthorityKeyIdentifier(cert));
+        long crlLap=WorkTimings.start();
         int count = db.query("""
             select serial_number,revocation_date,crl_reason_code from revocation_records
             where ca_id=? order by id
@@ -129,7 +135,9 @@ public class StatusService {
                 return total;
             },ca.getId());
         var algorithm = builder.resolveSignatureAlgorithm(ca.getAlgorithm());
+        crlLap=WorkTimings.end("crl.rows",crlLap);
         var signed = crl.build(crypto.createContentSigner(ca.getHsmKeyAlias(),algorithm));
+        crlLap=WorkTimings.end("crl.sign",crlLap);
         if (!signed.isSignatureValid(new JcaContentVerifierProviderBuilder().build(cert.getPublicKey()))
                 || !now().isBefore(next)) throw new IllegalStateException("Invalid CRL");
         ExpirationService.audit(db,"CRL_GENERATED",actor,"crl",ca.getId()+"/"+number,time);
@@ -139,6 +147,7 @@ public class StatusService {
             crl_der_bytes,crl_pem,signature_algorithm,generated_by,created_at) values(?,?,?,?,?,?,?,?,?,?)
             """,ca.getId(),number,issued,next,count,signed.getEncoded(),builder.convertToPem(signed),algorithm,actor,time);
         ExpirationService.audit(db,"CRL_PUBLISHED",actor,"crl",ca.getId()+"/"+number,time);
+        WorkTimings.end("crl.publish",crlLap);
         return number;
     }
 
@@ -185,15 +194,17 @@ public class StatusService {
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public byte[] respond(byte[] body) throws Exception {
+        long lap = WorkTimings.start();
         CertificateID id;
         try {
             if (body.length>16384) throw new IllegalArgumentException();
             var req = new OCSPReq(body);
+            var requests = req.getRequestList();
             if (req.getVersionNumber()!=1 || req.isSigned() || req.getRequestorName()!=null
-                    || req.hasExtensions() || req.getRequestList().length!=1
-                    || req.getRequestList()[0].getSingleRequestExtensions()!=null
+                    || req.hasExtensions() || requests.length!=1
+                    || requests[0].getSingleRequestExtensions()!=null
                     || !Arrays.equals(req.getEncoded(),body)) throw new IllegalArgumentException();
-            id = req.getRequestList()[0].getCertID();
+            id = requests[0].getCertID();
             if (!Set.of("1.3.14.3.2.26","2.16.840.1.101.3.4.2.1").contains(id.getHashAlgOID().getId())
                     || id.getSerialNumber().signum()<=0 || id.getSerialNumber().bitLength()>159)
                 throw new IllegalArgumentException();
@@ -203,23 +214,32 @@ public class StatusService {
         } catch (Exception invalid) {
             return error(OCSPRespBuilder.MALFORMED_REQUEST);
         }
+        lap = WorkTimings.end("ocsp.parse",lap);
         CaAuthority match=null;
+        X509Certificate parsed=null;
+        JcaX509CertificateHolder holder=null;
         var digests=new JcaDigestCalculatorProviderBuilder().build();
         for(var candidate:authorities.servingIssuers()) {
-            if(id.matchesIssuer(new JcaX509CertificateHolder(LeafIdentity.parse(candidate.getCertificatePem())),digests)) {
+            var certificate=LeafIdentity.parse(candidate.getCertificatePem());
+            var candidateHolder=new JcaX509CertificateHolder(certificate);
+            if(id.matchesIssuer(candidateHolder,digests)) {
+                parsed=certificate;
+                holder=candidateHolder;
                 if(match!=null) return error(OCSPRespBuilder.UNAUTHORIZED);
                 match=candidate;
             }
         }
         if(match==null) return error(OCSPRespBuilder.UNAUTHORIZED);
+        lap = WorkTimings.end("ocsp.match",lap);
         final var ca=match;
         lock(ca);
         var time = now();
+        lap = WorkTimings.end("ocsp.lock",lap);
         var next = time.plusMinutes(5);
-        var cert = issuer(ca,0,next);
-        var holder = new JcaX509CertificateHolder(cert);
-        if (!id.matchesIssuer(holder,new JcaDigestCalculatorProviderBuilder().build()))
+        var cert = validateIssuer(parsed,0,next);
+        if (!id.matchesIssuer(holder,digests))
             return error(OCSPRespBuilder.UNAUTHORIZED);
+        lap = WorkTimings.end("ocsp.issuer",lap);
         var serial = String.format(Locale.ROOT,"%032x",id.getSerialNumber());
         CertificateStatus status = db.query("""
             select c.status,r.revocation_date,r.crl_reason_code,c.certificate_pem,c.revoked_at
@@ -245,12 +265,15 @@ public class StatusService {
                 }
                 return CertificateStatus.GOOD;
             },ca.getId(),serial);
+        lap = WorkTimings.end("ocsp.status",lap);
         var response = new BasicOCSPRespBuilder(new RespID(holder.getSubject()));
         response.addResponse(id,status,date(time),date(next),null);
         var signed = response.build(crypto.createContentSigner(ca.getHsmKeyAlias(),
             builder.resolveSignatureAlgorithm(ca.getAlgorithm())),null,date(time));
+        lap = WorkTimings.end("ocsp.sign",lap);
         if (!signed.isSignatureValid(new JcaContentVerifierProviderBuilder().build(cert.getPublicKey()))
                 || now().isBefore(time) || !now().isBefore(next)) return error(OCSPRespBuilder.TRY_LATER);
+        lap = WorkTimings.end("ocsp.verify",lap);
         return new OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL,signed).getEncoded();
     }
 

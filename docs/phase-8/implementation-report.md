@@ -1,5 +1,7 @@
 # Phase 8 implementation and verification
 
+The Phase 8 checkpoint is c248ea7514727da1ee1b733633137490eef2f5b8. The subsequent [Phase 8.1 assessment](phase-8.1-remediation-report.md) supersedes the release decision and adds profiled measurements, signed container updates and explicit acceptance gates. Historical results below refer to Phase 8.
+
 Status is partial. Do not promote the lab or start Phase 9. Changes remain local. This report separates measurements on different builds.
 
 ## What changed

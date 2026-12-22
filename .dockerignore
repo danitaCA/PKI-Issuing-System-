@@ -5,13 +5,13 @@
 !backend/target/apks/
 !backend/target/apks/*.apk
 !frontend/
-!backend/target/apks/
-!backend/target/apks/*.apk
 !frontend/dist/
-!backend/target/apks/
-!backend/target/apks/*.apk
 !frontend/dist/**
 !deploy/
 !deploy/nginx.conf
 !deploy/lab.sh
 !deploy/Dockerfile
+!backend/target/updates-app/
+!backend/target/updates-app/*.apk
+!backend/target/updates-proxy/
+!backend/target/updates-proxy/*.apk

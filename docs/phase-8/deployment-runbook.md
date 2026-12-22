@@ -11,6 +11,7 @@ Use PowerShell, JDK 21, Maven, Node 24.15 or newer compatible release, npm, Git 
     ./node_modules/.bin/vue-tsc.cmd --noEmit
     npm.cmd run build
     cd ..
+    ./deploy/fetch-updates.ps1
     ./deploy/fetch-lab.ps1
     ./deploy/new-lab.ps1
     docker compose -p pki8verify -f deploy/compose.yml -f deploy/lab.yml config --quiet

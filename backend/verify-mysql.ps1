@@ -1,5 +1,5 @@
 param([string]$Bin = 'C:\Program Files\MySQL\MySQL Server 8.0\bin',
-      [string]$Tests = '*Test', [int]$Port = 33951)
+      [string]$Tests = '*Test', [int]$Port = 33951, [switch]$CompactDatabase)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $work = Join-Path $env:TEMP ("pki51-" + [guid]::NewGuid().ToString('N'))
@@ -44,6 +44,7 @@ GRANT ALL ON pki_workflow.* TO 'pki_test'@'127.0.0.1';
     $argsList = @('--no-defaults','--standalone','--bind-address=127.0.0.1','--mysqlx=OFF',
         "--port=$Port",'--skip-log-bin','--innodb-buffer-pool-size=64M','--skip-name-resolve',
         "--datadir=`"$data`"","--init-file=`"$init`"")
+    if($CompactDatabase){$argsList+=@('--performance-schema=OFF','--max-connections=48')}
     $process = Start-Process -FilePath $server -ArgumentList $argsList -WindowStyle Hidden -PassThru
     for ($i=0; $i -lt 120; $i++) {
         if ($process.HasExited) { throw "Server failed to start. Inspect $data" }
