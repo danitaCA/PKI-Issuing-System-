@@ -1,5 +1,8 @@
 # PKI operations runbooks
 
+For BACKUP_OVERDUE, verify qualified backup records and the independent witness before declaring recovery capability. See [current evidence](../phase-9/infrastructure-security-report.md) and [backup procedures](backup-governance.md).
+
+
 Use UTC and server-generated request references throughout. Record incident owner, scope, onset, actions, observations and closure in independently retained records. Never include secrets, bearer headers or raw CSRs in tickets. Acknowledgement assigns handling responsibility only. Confirm recovery on at least two samples and the relevant client protocol before closing an incident. An unavailable database or startup failure can prevent local alert creation. Use host and external monitoring in parallel.
 
 Consult the [alert policy](alerting-policy.md), [rollover procedure](../phase-6/ca-rollover-ceremony.md), [compromise procedure](../phase-6/ca-compromise-response.md), [recovery procedure](../phase-6/disaster-recovery-runbook.md), [V9 governance changes](backup-governance.md) and [independent custody instructions](audit-checkpoint-architecture.md).

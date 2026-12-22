@@ -1,0 +1,7 @@
+# Release assessment plan · December 22, 2026
+
+Freeze feature work at 9da3f624caf1b2535e4a96626a2304d143f9ce8b. This local marker has the identical tree to published c05625a. Phase 8 ancestor c248ea7514727da1ee1b733633137490eef2f5b8 verified. The intervening 33 files changed profiling, service data access, lab scripts, CI, test dependencies and reports. Clean initial index and tree. No history rewrite, push, tag or publication.
+
+Review Spring vendor statements against actual runtime dependencies first. Reconcile the Phase 1 baseline and STRIDE controls with current sources and test reports. Run existing Maven and Vue suites, isolated MySQL, SoftHSM and OpenSSL workflows, signed image build and local HTTPS and telemetry checks. Compare inventory with existing SBOMs. Separate current results, prior evidence and unverified controls. Keep raw logs, keys and disposable databases outside version control. Teardown only named test resources.
+
+This is a defensive engineering review on the shared Windows host. No external targeting, independent offensive testing, cryptanalysis, formal certification or production access. Require passing regression, isolated test identities and trust, bounded exposure, reviewed dependencies and no unresolved applicable critical issue for demonstration. Pilot additionally needs independent authorization assessment and signed operational acceptance. Production requires all [blockers](production-deployment-blockers.md) closed. Unknowns remain open.

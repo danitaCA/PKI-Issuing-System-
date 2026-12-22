@@ -1,5 +1,8 @@
 # Deployment and rollback
 
+Phase 9 restricts these steps to isolated engineering verification. Review the [release decision](../phase-9/release-acceptance-decision.md) first. Use a clean disposable account and verify unused ports, fresh tokens and a unique project namespace.
+
+
 ## Disposable verification only
 
 Use PowerShell, JDK 21, Maven, Node 24.15 or newer compatible release, npm, Git OpenSSL, Docker Desktop Linux amd64 and Compose with BuildKit. Reserve memory and disk for images and avoid running the benchmark during builds. Use a clean checkout and a fresh shell. Verify Windows SoftHSM test slot 1 and MySQL prerequisites in README first. Stop on any command failure. Keep all temporary secrets in a private, non-synchronized directory. Never point the lab at existing schemas.

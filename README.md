@@ -1,5 +1,10 @@
 # PKI Issuing Certificate Authority System
 
+## Phase 9 release hold
+
+Read the [security assessment](docs/phase-9/final-security-assessment.md), [release decisions](docs/phase-9/release-acceptance-decision.md) and [private disclosure instructions](SECURITY.md). Installation is limited to [isolated engineering verification](docs/phase-9/demonstration-runbook.md). No demonstration distribution, pilot or production deployment is approved.
+
+
 ## Phase 8.1 release assessment
 
 Release is on hold. See the [remediation report](docs/phase-8/phase-8.1-remediation-report.md) and [production acceptance matrix](docs/phase-8/production-acceptance-matrix.md). Before building either Linux amd64 image, run `./deploy/fetch-updates.ps1` to populate the ignored APK directories. The [runbook](docs/phase-8/deployment-runbook.md) covers the additional lab dependencies.

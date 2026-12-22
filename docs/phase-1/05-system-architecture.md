@@ -1,4 +1,7 @@
 # System Architecture & Technical Design
+
+The original design is preserved below. See the [current implementation boundaries](../phase-9/threat-model-review.md) and [technical guide](../phase-9/technical-defense-guide.md) for release assessment.
+
 ## PKI Issuing Certificate Authority System
 
 - **Document ID:** DOC-ARCH-005
