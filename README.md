@@ -1,5 +1,9 @@
 # PKI Issuing Certificate Authority System
 
+**Engineering handover · Feature freeze · HOLD for demonstration, pilot and production**
+
+Start with [current project status](docs/PROJECT_STATUS.md), [technical handover](docs/TECHNICAL_HANDOVER.md), [developer mastery guide](docs/DEVELOPER_MASTERY_GUIDE.md) and [security maintenance register](docs/SECURITY_MAINTENANCE_REGISTER.md). These documents supersede historical release statements and examples below. Use only isolated synthetic environments. Never reuse sample credentials.
+
 ## Phase 9 release hold
 
 Read the [security assessment](docs/phase-9/final-security-assessment.md), [release decisions](docs/phase-9/release-acceptance-decision.md) and [private disclosure instructions](SECURITY.md). Installation is limited to [isolated engineering verification](docs/phase-9/demonstration-runbook.md). No demonstration distribution, pilot or production deployment is approved.
