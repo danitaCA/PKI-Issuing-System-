@@ -180,7 +180,7 @@ public class Operations implements HealthIndicator {
         if(delay>maxLag) issues.add("REVOCATION_LAG");
         long age=backupAge(db,now);
         numbers.put("backup.age.seconds",age);
-        if(age<0 || age>=backupHours*3600L) issues.add("BACKUP_OVERDUE");
+        if(backupOverdue(age,backupHours)) issues.add("BACKUP_OVERDUE");
         if(count("select count(*) from ops_backup where result='INVALID'")>0) issues.add("BACKUP_INTEGRITY");
         if(count("select count(*) from ops_backup where result='FAILED' or (result='STARTED' and started_at<?)",now.minusHours(1))>0)
             issues.add("BACKUP_FAILED");
@@ -214,7 +214,11 @@ public class Operations implements HealthIndicator {
         return result;
     }
 
-    static long backupAge(JdbcTemplate db,LocalDateTime now) {
+    public static boolean backupOverdue(long age,int hours) {
+        return age<0 || age>=hours*3600L;
+    }
+
+    public static long backupAge(JdbcTemplate db,LocalDateTime now) {
         var backup=db.queryForObject("select max(started_at) from ops_backup where result='VERIFIED' and verified_at>=started_at and verified_at<=?",
             LocalDateTime.class,now);
         return backup==null?-1:Duration.between(backup,now).getSeconds();

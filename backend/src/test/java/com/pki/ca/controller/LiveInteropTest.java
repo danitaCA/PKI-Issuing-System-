@@ -24,6 +24,11 @@ import static org.junit.jupiter.api.Assertions.*;
 class LiveInteropTest {
     Path dir=Path.of("target","interop").toAbsolutePath();
     private final HttpClient client=HttpClient.newHttpClient();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeHttpClient() {
+        client.close();
+    }
     String base;
     private final String origin="https://issuer.example.org";
 
@@ -94,6 +99,24 @@ class LiveInteropTest {
             assertEquals(2,chain.size());
             assertEquals(issuer,chain.getFirst());
             var root=(X509Certificate)chain.getLast();
+            String validation="/api/v1/validation/verify-cert";
+            String body=json.writeValueAsString(Map.of("certificatePem",new String(leafPem,java.nio.charset.StandardCharsets.US_ASCII),
+                "expectedDns","live.internal.corp"));
+            var valid=mvc.perform(post(validation).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("VALID",json.readTree(valid).path("result").asText(),valid);
+            var mismatch=mvc.perform(post(validation).contentType("application/json").content(body.replace("live.internal.corp","other.internal.corp")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("IDENTITY_MISMATCH",json.readTree(mismatch).path("reason").asText());
+            byte[] damaged=leaf.getEncoded();
+            damaged[damaged.length-1]^=1;
+            var rejected=mvc.perform(post(validation).contentType("application/pkix-cert").content(damaged))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("UNTRUSTED_PATH",json.readTree(rejected).path("reason").asText());
+            mvc.perform(post(validation).contentType("application/pkix-cert").content(new byte[16385])).andExpect(status().is(413));
+            var invalid=mvc.perform(post(validation).contentType("application/pkix-cert").content(issuer.getEncoded()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("KEY_USAGE",json.readTree(invalid).path("reason").asText());
             var pem=new com.pki.ca.service.CertificateBuilderService(app.getBean(Pkcs11HsmAdapter.class));
             Files.writeString(dir.resolve("issuer.pem"),pem.convertToPem(issuer));
             Files.writeString(dir.resolve("root.pem"),pem.convertToPem(root));
@@ -126,6 +149,9 @@ class LiveInteropTest {
             Files.writeString(dir.resolve("verification.txt"),"Propagation "+elapsed+" ms, serial "+serial+"\n",StandardOpenOption.APPEND);
             assertTrue(elapsed<=30000);
             crl.verify(issuer.getPublicKey());
+            var revokedResult=mvc.perform(post(validation).contentType("application/pkix-cert").content(leaf.getEncoded()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            assertEquals("REVOKED",json.readTree(revokedResult).path("reason").asText());
             assertEquals(CRLReason.KEY_COMPROMISE,crl.getRevokedCertificate(leaf).getRevocationReason());
             Files.write(dir.resolve("issuer.crl"),published);
             openssl(0,"crl","-inform","DER","-in","issuer.crl","-CAfile","issuer.pem","-verify","-out","crl.pem");

@@ -75,9 +75,17 @@ async function status(expected){
   assert.ok(report.includes('leaf.pem: '+expected))
   console.log('OpenSSL verified',expected)
 }
+const validate = async (result,reason) => {
+  const verdict=await api('validation/verify-cert',{certificatePem:read('leaf.pem','utf8'),expectedDns:name},null,false)
+  assert.equal(verdict.result,result)
+  assert.equal(verdict.reason,reason)
+  console.log('Local validation',result,reason)
+}
+await validate('VALID','OK')
 await status('good')
 await api(leaf+'/revoke',{reason:'KEY_COMPROMISE',justification:'Isolated lab exercise'},admin)
 await status('revoked')
+await validate('INVALID','REVOKED')
 await new Promise(resolve=>setTimeout(resolve,6000))
 write('published.crl',await api('crl/current',null,null,false))
 const crl=openssl('crl','-inform','DER','-in','published.crl','-CAfile','issuer.pem','-verify','-noout','-text').toString()

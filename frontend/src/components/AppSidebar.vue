@@ -58,6 +58,9 @@ const authStore = useAuthStore();
         <span>User Management</span>
       </router-link>
 
+      <router-link to="/validation" class="nav-item" active-class="active">
+        <span>Validate certificate</span>
+      </router-link>
       <router-link to="/profile" class="nav-item" active-class="active">
         <svg viewBox="0 0 20 20" fill="currentColor" class="nav-icon">
           <path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd" />

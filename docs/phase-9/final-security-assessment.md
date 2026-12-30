@@ -15,3 +15,7 @@ The [assessment plan](assessment-plan.md) froze the application tree. This revie
 ## Changes and handoff
 
 The requested Phase 8.1 marker was created locally without rewriting published history. Added the supplier assessment helper, reviewed route and requirement inventories, updated installation and incident guidance and recorded the [remaining risks](residual-risk-register.md). No application patch, advisory suppression or control relaxation. Application remediation remains open pending applicable evidence and a qualified compatible dependency set. Require the [production gates](production-deployment-blockers.md) and independent sign-off. The [technical guide](technical-defense-guide.md) describes architectural tradeoffs and safe recovery.
+
+## Phase 9.1 reassessment
+
+All three release tiers remain on [hold](final-release-decision.md). FR-050 has a local implementation. Evidence gaps and the supplier KEV match remain open.

@@ -44,3 +44,7 @@ Inventory derived from controller annotations, SecurityConfig, AuthorityLifecycl
 ## Session assurance
 
 SecurityConfig specifies BCrypt cost 12, stateless sessions and disabled CSRF. The browser client uses sessionStorage for bearer material. Script access makes XSS prevention important. Reassess CSRF before introducing automatic cookie credentials. AuthenticationIntegrationTest, RefreshTokenSecurityTest, RbacAuthorizationIntegrationTest and EnrollmentWorkflowIntegrationTest cover selected flows. They do not certify all algorithm, issuer, audience, enumeration, immediate privilege withdrawal, refresh concurrency, cross-origin and session fixation cases. Require role-by-object evidence, multi-role decisions and external identity-provider verification. Apply the [MFA contract](../phase-8/mfa-security-verification.md) including binding, recovery and failure behavior. It remains unimplemented.
+
+## Phase 9.1 inventory change
+
+Anonymous POST /api/v1/validation/verify-cert accepts JSON PEM or DER. See [verification scope](adversarial-verification-report.md). Independent testing remains outstanding.

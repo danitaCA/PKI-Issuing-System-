@@ -107,6 +107,11 @@ public class RolloverRecoveryTest {
     }
 
     private static void recover(Path dir,String pin,Path store) throws Exception {
+        var monitor=new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+            MySqlSupport.url("pki_roll"),"pki_test",MySqlSupport.password()));
+        var utc=java.time.Clock.systemUTC();
+        assertTrue(com.pki.ca.ops.Operations.backupOverdue(com.pki.ca.ops.Operations.backupAge(
+            monitor,java.time.LocalDateTime.now(utc)),24));
         var vault=Files.createDirectory(dir.resolve("vault"));
         var dest=dir.resolve("restored");
         for(var file:List.of("db.key","store.key")) {
@@ -146,6 +151,13 @@ public class RolloverRecoveryTest {
         bytes[42]^=1;
         Files.write(archive,bytes);
         RecoveryVault.main(verify);
+        var verified=source.queryForObject("select verified_at from ops_backup where result='VERIFIED'",java.time.LocalDateTime.class);
+        assertNotNull(verified);
+        long age=com.pki.ca.ops.Operations.backupAge(source,java.time.LocalDateTime.now(utc));
+        assertFalse(com.pki.ca.ops.Operations.backupOverdue(age,24));
+        long later=com.pki.ca.ops.Operations.backupAge(source,verified.plusHours(25));
+        assertTrue(com.pki.ca.ops.Operations.backupOverdue(later,24));
+        System.out.println("BACKUP91 verifiedUTC="+verified+" ageSeconds="+age+" overdue=false");
         assertFalse(Files.exists(dest));
         long started=System.nanoTime();
         RecoveryVault.main(restore);
@@ -333,8 +345,14 @@ public class RolloverRecoveryTest {
                 assertEquals(1,db.queryForObject("select count(*) from ops_alert where active_source=?",Integer.class,condition));
             evidence("token logged out, ready=false, issue HTTP 503, no new leaf, CRL failure, stale CRL, OCSP unavailable, forbidden ack 403, officer ack retained");
         } finally { token.initialize(); }
-        ops.refresh();
-        assertEquals(true,ops.snapshot().get("ready"));
+        // A scheduled probe can still hold admission when the token returns.
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);
+        do {
+            ops.refresh();
+            if(Boolean.TRUE.equals(ops.snapshot().get("ready"))) break;
+            Thread.sleep(250);
+        } while(System.nanoTime()<deadline);
+        assertEquals(true,ops.snapshot().get("ready"),"Readiness did not recover after token initialization");
         assertEquals("RESOLVED",db.queryForObject("select state from ops_alert where source='HSM_UNAVAILABLE'",String.class));
         evidence("same token authenticated, readiness restored, HSM alert resolved");
     }

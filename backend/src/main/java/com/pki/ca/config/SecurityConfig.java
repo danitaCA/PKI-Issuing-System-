@@ -70,6 +70,7 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> auth
                         // Public authentication endpoints
+                        .requestMatchers(HttpMethod.POST, "/api/v1/validation/verify-cert").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/register").permitAll()
                         // Public health & actuator probes
                         .requestMatchers(HttpMethod.GET,"/api/v1/system/health","/actuator/health/liveness","/actuator/health/readiness").permitAll()

@@ -13,3 +13,11 @@
 **What did the drill establish?** The isolated process restored a test archive, refused inconsistent sequence state, reconciled and restarted. It produced a new CRL and a verifiable test leaf. This does not establish physical-device portability, an organizational recovery SLA or continuous availability.
 
 **Why hold release?** Verification showed functional behavior. Supplier version matches require review, two scanner-critical Spring entries are unresolved, assurance of privileged identity and physical custody is incomplete, and independent testing remains outstanding.
+
+## Local certificate verification
+
+Anonymous POST /api/v1/validation/verify-cert accepts application/json with certificatePem, optional purpose and expectedDns, or application/pkix-cert with one DER leaf. Limits are 32 KiB JSON, 24,000 PEM characters and 16 KiB DER. Select TLS_SERVER (default), TLS_CLIENT, CODE_SIGNING or EMAIL. DNS checking requires an explicit exact ASCII DNS SAN for TLS_SERVER. An omitted expectedDns makes no hostname assertion.
+
+CertificateValidationService checks dates, algorithms, leaf constraints, digital signature usage and EKU. It constructs a fixed Java PKIX path through a serving issuer to the pinned root. Trust and issuer material come from the service. No caller-selected trust or external revocation URL is needed. Synthetic bootstrap pins live in process memory. Configure the persistent root pin before restart.
+
+The database must agree on serving issuer, serial, encoded leaf and revocation state. Accept only valid=true with result VALID and status GOOD. REVOKED is INVALID even with chainValidated=true. INDETERMINATE covers missing trust or unavailable status. Treat every error as a refusal. Inspect reason for policy failure. HTTP 400 covers malformed envelopes, 413 size violations and 429 throttling. Edge responses may omit JSON. The application limit is process-local. This endpoint checks local issuance only.

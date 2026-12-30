@@ -14,3 +14,7 @@ No risk acceptance has been granted. Each owner must record scope, evidence, dec
 |P01 service objectives|SRE|Production-like long-run load, HA, failure and latency evidence|
 |Root, token and checkpoint independence|CA policy authority|Witnessed ceremonies, certified device evidence and protected external sequence|
 |External publication and operator readiness|Operations|Independent relying-party tests, incident drills and staffing records|
+
+## Phase 9.1 additions
+
+The platform owner must resolve the Grafana KEV component match before distribution. The CA owner must verify persistent trust configuration and issuer rollover with FR-050. The test owner must reproduce reliable worker shutdown. No risk acceptance recorded.

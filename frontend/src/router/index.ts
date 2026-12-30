@@ -4,6 +4,12 @@ import type { RoleName } from '../api/auth';
 
 const routes: RouteRecordRaw[] = [
   {
+    path: '/validation',
+    name: 'Validation',
+    component: () => import('../views/ValidationView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
     path: '/',
     redirect: '/dashboard'
   },

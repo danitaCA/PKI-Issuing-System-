@@ -48,6 +48,11 @@ import java.util.Optional;
 public class CaAuthorityService {
     @org.springframework.beans.factory.annotation.Value("${app.ca.trusted-root-sha256:}")
     private String rootPin = "";
+    private volatile String disposablePin = "";
+
+    String validationPin() {
+        return rootPin.isBlank() ? disposablePin : rootPin;
+    }
 
     private static final Logger log = LoggerFactory.getLogger(CaAuthorityService.class);
 
@@ -362,6 +367,8 @@ public class CaAuthorityService {
             ca.setCrlValidityHours(72);
 
             caAuthorityRepository.saveAndFlush(ca);
+            // Only the process that generated this test hierarchy can use its transient pin.
+            disposablePin = AuthorityLifecycle.fingerprint(rootCertPem);
             db.update("update ca_control set legacy_id=? where id=1 and legacy_id is null",ca.getId());
 
             log.info("AUDIT [CA_BOOTSTRAPPED]: Test hierarchy established. Active CA 'Enterprise Issuing CA 01' backed by token key '{}'",

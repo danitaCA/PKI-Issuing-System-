@@ -1,13 +1,19 @@
 """Check public supplier SBOM coordinates against OSV. Keep reports in ignored target."""
 import json
 import subprocess
+import argparse
 from pathlib import Path
 from urllib.parse import unquote
 
 base = Path("backend/target")
 ecosystems = {"golang": "Go", "pypi": "PyPI", "npm": "npm", "apk": "Alpine:v3.23"}
-for image in ("mysql", "prometheus", "grafana"):
-    components = json.loads((base / (image + "-9.json")).read_bytes())["components"]
+parser = argparse.ArgumentParser()
+parser.add_argument("--grafana91", action="store_true", help="Review the pinned 12.4.18 Alpine 3.24 image")
+candidate = parser.parse_args().grafana91
+if candidate:
+    ecosystems["apk"] = "Alpine:v3.24"
+for image in (("grafana",) if candidate else ("mysql", "prometheus", "grafana")):
+    components = json.loads((base / (image + ("91.json" if candidate else "-9.json"))).read_bytes())["components"]
     keys = set()
     for component in components:
         purl = component.get("purl", "").split("?")[0]
@@ -31,7 +37,7 @@ for image in ("mysql", "prometheus", "grafana"):
         if len(rows) != len(chunk):
             raise ValueError("Incomplete batch")
         results.extend(rows)
-    (base / (image + "-osv9.json")).write_text(json.dumps({"queries": queries, "results": results}))
+    (base / (image + ("-osv91.json" if candidate else "-osv9.json"))).write_text(json.dumps({"queries": queries, "results": results}))
     ids = {item["id"] for row in results for item in row.get("vulns", [])}
     print(image, len(keys), sum(bool(row.get("vulns")) for row in results), len(ids),
           "pagination", sum(bool(row.get("next_page_token")) for row in results), flush=True)
